@@ -464,8 +464,19 @@
     <string name="conversation_section">Conversation</string>
     <string name="speech_language_system_default">System Default</string>
     <string name="speech_language_loading">Loading languages…</string>
-    <string name="thinking_sound">Thinking Sound</string>
-    <string name="thinking_sound_desc">Play sound while AI is thinking</string>
+    <string name="thinking_sound">Voice Cues</string>
+    <string name="thinking_sound_desc">Play one short, quiet cue while the AI is thinking and when the answer starts. No loop.</string>
+
+    <!-- Voice Mode -->
+    <string name="voice_mode_title">Voice Mode</string>
+    <string name="voice_close">Close Voice Mode</string>
+    <string name="voice_you_said">You said</string>
+    <string name="voice_answer">Answer</string>
+    <string name="voice_hint_idle">Tap the microphone and speak.</string>
+    <string name="voice_hint_listening">Speak now. The microphone stops when you pause.</string>
+    <string name="voice_hint_thinking">The answer is on the way.</string>
+    <string name="voice_hint_speaking">Tap the microphone to interrupt.</string>
+    <string name="voice_hint_error">Check the backend, then tap the microphone to retry.</string>
 
     <!-- Filler Phrases & Barge-in -->
     <string name="filler_phrases">Filler Phrases</string>

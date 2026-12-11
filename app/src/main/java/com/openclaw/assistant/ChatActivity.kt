@@ -94,6 +94,8 @@ import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.service.HotwordService
 import com.openclaw.assistant.ui.GatewayTrustDialog
 import com.openclaw.assistant.ui.backend.ChatBackendTarget
+import com.openclaw.assistant.ui.voice.VoiceModeOverlay
+import com.openclaw.assistant.ui.voice.VoicePhase
 
 private const val TAG = "ChatActivity"
 
@@ -181,6 +183,7 @@ class ChatActivity : ComponentActivity() {
                     onStopListening = { viewModel.stopListening() },
                     onStopSpeaking = { viewModel.stopSpeaking() },
                     onCancelRequest = { viewModel.cancelActiveRequest() },
+                    onVoiceModeChanged = { viewModel.setVoiceModeActive(it) },
                     onInterruptAndListen = {
                         when {
                             !checkPermission() -> requestMicPermissionForListening()
@@ -330,9 +333,11 @@ fun ChatScreen(
     onDeclineGatewayTrust: () -> Unit = {},
     onAttachFiles: (List<PendingFileAttachment>) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
-    onCancelRequest: () -> Unit = {}
+    onCancelRequest: () -> Unit = {},
+    onVoiceModeChanged: (Boolean) -> Unit = {}
 ) {
     var inputText by rememberSaveable { mutableStateOf(initialText) }
+    var voiceModeOpen by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -400,6 +405,20 @@ fun ChatScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showChatSettings by rememberSaveable { mutableStateOf(false) }
+
+    val voicePhase = VoicePhase.from(
+        isListening = uiState.isListening,
+        isThinking = uiState.isThinking,
+        isPreparingSpeech = uiState.isPreparingSpeech,
+        isSpeaking = uiState.isSpeaking,
+        hasError = uiState.error != null,
+    )
+    val lastAssistantText = remember(uiState.messages) {
+        uiState.messages.lastOrNull { !it.isUser }?.text.orEmpty()
+    }
+    val lastUserText = remember(uiState.messages) {
+        uiState.messages.lastOrNull { it.isUser }?.text.orEmpty()
+    }
 
     LaunchedEffect(uiState.error) {
         uiState.error?.let { error ->
@@ -498,6 +517,10 @@ fun ChatScreen(
                         isSpeaking = uiState.isSpeaking,
                         hasAttachments = uiState.attachments.isNotEmpty(),
                         onMicClick = {
+                            if (!voiceModeOpen) {
+                                voiceModeOpen = true
+                                onVoiceModeChanged(true)
+                            }
                             if (uiState.isSpeaking) {
                                 onInterruptAndListen()
                             } else if (uiState.isListening) {
@@ -588,6 +611,33 @@ fun ChatScreen(
                 }
             }
         }
+    if (voiceModeOpen) {
+        VoiceModeOverlay(
+            phase = voicePhase,
+            partialText = uiState.partialText,
+            userText = lastUserText,
+            assistantText = lastAssistantText,
+            errorMessage = uiState.error,
+            audioLevel = uiState.voiceInputLevel,
+            onMicClick = {
+                when {
+                    uiState.isSpeaking -> onInterruptAndListen()
+                    uiState.isListening -> onStopListening()
+                    uiState.isThinking -> onCancelRequest()
+                    else -> onStartListening()
+                }
+            },
+            onStopSpeaking = onStopSpeaking,
+            onRetry = onStartListening,
+            onClose = {
+                onStopListening()
+                onStopSpeaking()
+                onVoiceModeChanged(false)
+                voiceModeOpen = false
+            },
+        )
+    }
+
     if (showChatSettings) {
         ChatSettingsDialog(
             uiState = uiState,

@@ -25,7 +25,11 @@ import com.openclaw.assistant.speech.SpeechRecognizerManager
 import com.openclaw.assistant.speech.SpeechResult
 import com.openclaw.assistant.speech.TTSManager
 import com.openclaw.assistant.speech.TTSState
+import com.openclaw.assistant.speech.VoiceCue
+import com.openclaw.assistant.speech.VoiceCuePlayer
+import com.openclaw.assistant.speech.StreamingSpeechCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,6 +46,8 @@ import java.util.UUID
 private const val TAG = "ChatViewModel"
 private const val INITIAL_FILLER_DELAY_MS = 750L
 private const val INTERRUPT_LISTEN_DELAY_MS = 350L
+private const val VOICE_SUBMIT_DEDUPE_MS = 1_500L
+private const val STREAM_SPEECH_END = "\u0000__end__"
 
 data class PendingFileAttachment(
     val id: String,
@@ -76,6 +82,10 @@ data class ChatUiState(
     val pendingGatewayTrust: com.openclaw.assistant.node.NodeRuntime.GatewayTrustPrompt? = null,
     val displayName: String = "",
     val attachments: List<PendingFileAttachment> = emptyList(),
+    /** Normalised microphone loudness (0..1) for the voice screen. */
+    val voiceInputLevel: Float = 0f,
+    /** True while Voice Mode is open, so the activity keeps the session alive. */
+    val voiceModeActive: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -89,11 +99,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val apiClient = OpenClawClient()
     private val nodeRuntime = (application as OpenClawApplication).nodeRuntime
     private val speechManager = SpeechRecognizerManager(application)
-    private val toneGenerator = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 100)
+    private val voiceCues = com.openclaw.assistant.speech.VoiceCuePlayer(application)
     private val useNodeChat: Boolean
         get() = settings.useNodeChat
 
-    private var thinkingSoundJob: Job? = null
     private var initialFillerPhraseJob: Job? = null
     private var auxiliarySpeechJob: Job? = null
     @Volatile private var ignoreNextTtsStop = false
@@ -527,9 +536,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val attachmentsToProcess = _uiState.value.attachments
             _uiState.update { it.copy(error = null, attachments = emptyList(), isThinking = true) }
             pendingNodeChatTts = true
-            if (lastInputWasVoice) {
-                toneGenerator.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
-            }
             startThinkingSound()
             scheduleInitialFillerPhrase()
             startWaitPhraseTimer() // Gateway 経由送信の待ちフレーズタイマー開始
@@ -567,9 +573,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val httpAttachments = _uiState.value.attachments
         _uiState.update { it.copy(isThinking = true, attachments = emptyList()) }
-        if (lastInputWasVoice) {
-            toneGenerator.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
-        }
         startThinkingSound()
         scheduleInitialFillerPhrase()
         startWaitPhraseTimer() // HTTP 経由送信の待ちフレーズタイマー開始
@@ -613,7 +616,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         stopThinkingSound()
         _uiState.update { state -> state.copy(isThinking = false) }
-        afterResponseReceived(backendText)
+        afterResponseReceived(backendText, alreadySpoken = consumeStreamedSpeechFlag())
     }
 
     private fun sendViaHttp(sessionId: String, text: String, attachments: List<PendingFileAttachment> = emptyList()) {
@@ -639,7 +642,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId)
                     stopThinkingSound()
                     _uiState.update { it.copy(isThinking = false) }
-                    afterResponseReceived(streamed)
+                    afterResponseReceived(streamed, alreadySpoken = consumeStreamedSpeechFlag())
                     return@launch
                 }
 
@@ -725,12 +728,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun afterResponseReceived(responseText: String) {
+    private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false) {
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopAuxiliarySpeech()
         if (settings.ttsEnabled) {
-            speak(responseText)
+            if (alreadySpoken) {
+                // The reply was read while it streamed; do not play it again.
+                if (lastInputWasVoice && settings.continuousMode) {
+                    viewModelScope.launch {
+                        delay(500)
+                        startListening()
+                    }
+                } else {
+                    releaseWakeLock()
+                    sendResumeBroadcast()
+                }
+            } else {
+                speak(responseText)
+            }
         } else if (lastInputWasVoice && settings.continuousMode) {
             viewModelScope.launch {
                 delay(500)
@@ -740,6 +756,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var lastInputWasVoice = false
+    private var lastVoiceSubmissionText: String? = null
+    private var lastVoiceSubmissionAtMs = 0L
+
+    /** True when the recognizer repeats the same final result quickly. */
+    private fun isDuplicateVoiceSubmission(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return true
+        val now = android.os.SystemClock.elapsedRealtime()
+        val duplicate = trimmed == lastVoiceSubmissionText &&
+            now - lastVoiceSubmissionAtMs < VOICE_SUBMIT_DEDUPE_MS
+        if (!duplicate) {
+            lastVoiceSubmissionText = trimmed
+            lastVoiceSubmissionAtMs = now
+        }
+        return duplicate
+    }
+
+    // Sequential speech for a streaming reply: one worker, one audio pipeline.
+    private val speechSegments = Channel<String>(Channel.UNLIMITED)
+    private var streamingSpeechJob: Job? = null
+    private var streamingSpeechRequestId = 0L
+    private var lastReplySpokenByStream = false
     private var listeningJob: kotlinx.coroutines.Job? = null
 
     /** Chat request currently in flight, used by [cancelActiveRequest]. */
@@ -794,11 +832,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         Log.e(TAG, "SpeechResult: $result")
                         when (result) {
                             is SpeechResult.Ready -> {
-                                _uiState.update { it.copy(isListening = true, partialText = "", error = null) }
-                                toneGenerator.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 150)
+                                _uiState.update {
+                                    it.copy(
+                                        isListening = true,
+                                        partialText = "",
+                                        error = null,
+                                        voiceInputLevel = 0f,
+                                    )
+                                }
+                                if (lastInputWasVoice) voiceCues.play(VoiceCue.LISTENING)
                             }
                             is SpeechResult.Listening -> {
                                 _uiState.update { it.copy(isListening = true, error = null) }
+                            }
+                            is SpeechResult.RmsChanged -> {
+                                val level = ((result.rmsdB + 2f) / 10f).coerceIn(0f, 1f)
+                                _uiState.update { it.copy(voiceInputLevel = level) }
                             }
                             is SpeechResult.Processing -> {
                                 _uiState.update { it.copy(isListening = false) }
@@ -809,8 +858,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             }
                             is SpeechResult.Result -> {
                                 hasActuallySpoken = true
-                                _uiState.update { it.copy(isListening = false, partialText = "") }
-                                sendMessage(result.text)
+                                _uiState.update {
+                                    it.copy(isListening = false, partialText = "", voiceInputLevel = 0f)
+                                }
+                                // One spoken turn must not be sent twice when the
+                                // recognizer emits a final result after a retry.
+                                if (!isDuplicateVoiceSubmission(result.text)) {
+                                    sendMessage(result.text)
+                                }
                             }
                             is SpeechResult.Error -> {
                                 val elapsed = System.currentTimeMillis() - startTime
@@ -839,13 +894,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     _uiState.update { it.copy(isListening = false) }
                                 } else if (isTimeout) {
                                     // Timeout - stop listening silently (no error message)
-                                    toneGenerator.startTone(android.media.ToneGenerator.TONE_PROP_NACK, 100)
                                     _uiState.update { it.copy(isListening = false, error = null) }
                                     lastInputWasVoice = false
                                     hasActuallySpoken = true // Break the while loop
                                 } else {
                                     // Permanent error
-                                    toneGenerator.startTone(android.media.ToneGenerator.TONE_PROP_NACK, 100)
                                     _uiState.update { it.copy(isListening = false, error = result.message) }
                                     lastInputWasVoice = false
                                     hasActuallySpoken = true // Break the while loop
@@ -879,9 +932,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun stopListening() {
         lastInputWasVoice = false // User manually stopped
         listeningJob?.cancel()
-        _uiState.update { it.copy(isListening = false) }
+        voiceCues.stop()
+        _uiState.update { it.copy(isListening = false, voiceInputLevel = 0f) }
         releaseWakeLock()
         sendResumeBroadcast()
+    }
+
+    /** Called by the chat screen when Voice Mode opens or closes. */
+    fun setVoiceModeActive(active: Boolean) {
+        _uiState.update { it.copy(voiceModeActive = active) }
+        if (!active) {
+            cancelStreamingSpeech()
+            voiceCues.stop()
+            _uiState.update { it.copy(voiceInputLevel = 0f) }
+        }
+    }
+
+    private fun consumeStreamedSpeechFlag(): Boolean {
+        val spoken = lastReplySpokenByStream
+        lastReplySpokenByStream = false
+        return spoken
     }
 
     private var speakingJob: kotlinx.coroutines.Job? = null
@@ -913,6 +983,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 cancelSupersededSpeech(previousJob)
                 ensureCurrentSpeechRequest(requestId)
                 _uiState.update { it.copy(isPreparingSpeech = true, isSpeaking = false) }
+                if (lastInputWasVoice) voiceCues.play(VoiceCue.RESPONSE)
 
                 val manager = ttsManager
                 val success = if (manager != null && manager.isReady()) {
@@ -1049,6 +1120,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager?.stop()
         speakingJob?.cancel()
         speakingJob = null
+        cancelStreamingSpeech()
+        voiceCues.stop()
         _uiState.update { it.copy(isSpeaking = false, isPreparingSpeech = false) }
         releaseWakeLock()
         sendResumeBroadcast()
@@ -1061,7 +1134,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun isVoiceSessionActive(): Boolean {
         val state = _uiState.value
-        return lastInputWasVoice && (state.isListening || state.isThinking || state.isSpeaking)
+        return state.voiceModeActive ||
+            (lastInputWasVoice && (state.isListening || state.isThinking || state.isSpeaking))
     }
 
     fun interruptAndListen() {
@@ -1075,6 +1149,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager?.stop()
         speakingJob?.cancel()
         speakingJob = null
+        cancelStreamingSpeech()
+        voiceCues.stop()
         speechManager.destroy()
         _uiState.update {
             it.copy(
@@ -1115,21 +1191,76 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         wakeLock = null
     }
 
+    /**
+     * One short cue when the request starts. It never loops, and it is
+     * muted by the user setting, silent mode and zero media volume.
+     */
     private fun startThinkingSound() {
-        thinkingSoundJob?.cancel()
-        if (!settings.thinkingSoundEnabled || !lastInputWasVoice) return
-        thinkingSoundJob = viewModelScope.launch {
-            delay(2000)
-            while (isActive) {
-                toneGenerator.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE, 100)
-                delay(3000)
-            }
-        }
+        if (!lastInputWasVoice) return
+        voiceCues.play(VoiceCue.PROCESSING)
     }
 
+    /** Stops a cue that is still audible. Safe when no cue plays. */
     private fun stopThinkingSound() {
-        thinkingSoundJob?.cancel()
-        thinkingSoundJob = null
+        voiceCues.stop()
+    }
+
+    private fun enqueueStreamingSpeech(segment: String) {
+        if (segment.isBlank() || !settings.ttsEnabled) return
+        val manager = ttsManager?.takeIf { it.isReady() } ?: return
+
+        if (streamingSpeechJob?.isActive != true) {
+            cancelInitialFillerPhrase()
+            cancelWaitPhraseTimer()
+            ignoreNextTtsStop = false
+            speakingJob?.cancel()
+            speakingJob = null
+            val requestId = nextSpeechRequestId()
+            streamingSpeechRequestId = requestId
+            lastReplySpokenByStream = true
+            _uiState.update { it.copy(isPreparingSpeech = true, isSpeaking = false) }
+            voiceCues.stop()
+
+            streamingSpeechJob = viewModelScope.launch {
+                var firstSegment = true
+                try {
+                    while (isActive) {
+                        val segment = speechSegments.receiveCatching().getOrNull() ?: break
+                        if (segment == STREAM_SPEECH_END) break
+                        ensureCurrentSpeechRequest(requestId)
+                        _uiState.update { it.copy(isPreparingSpeech = false, isSpeaking = true) }
+                        if (firstSegment) {
+                            voiceCues.play(VoiceCue.RESPONSE)
+                            firstSegment = false
+                        }
+                        if (!speakSingleChunkWithManager(manager, segment, requestId)) break
+                    }
+                } catch (_: CancellationException) {
+                } catch (e: Exception) {
+                    Log.e(TAG, "Streaming speech failed", e)
+                } finally {
+                    if (isCurrentSpeechRequest(requestId)) {
+                        _uiState.update { it.copy(isPreparingSpeech = false, isSpeaking = false) }
+                    }
+                }
+            }
+        }
+        speechSegments.trySend(segment)
+    }
+
+    /** Waits until the streamed reply has been spoken. */
+    private suspend fun awaitStreamingSpeech() {
+        val job = streamingSpeechJob ?: return
+        speechSegments.trySend(STREAM_SPEECH_END)
+        withTimeoutOrNull(90_000L) { job.join() }
+        streamingSpeechJob = null
+    }
+
+    private fun cancelStreamingSpeech() {
+        while (speechSegments.tryReceive().isSuccess) { /* drain */ }
+        streamingSpeechJob?.cancel()
+        streamingSpeechJob = null
+        lastReplySpokenByStream = false
     }
 
     private var waitPhraseJob: Job? = null
@@ -1231,7 +1362,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         stopAuxiliarySpeech()
         getApplication<Application>().unregisterReceiver(interruptReceiver)
         speechManager.destroy()
-        toneGenerator.release()
+        cancelStreamingSpeech()
+        voiceCues.release()
         releaseWakeLock()
         sendResumeBroadcast()
         // TTSManager lifecycle is managed by Activity
@@ -1314,6 +1446,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val placeholderId = "stream-" + UUID.randomUUID()
         val collected = StringBuilder()
         val run = AgentDiagnostics.beginMessage(ctx, target, text.length)
+        lastReplySpokenByStream = false
+        val speechCoordinator = if (settings.ttsEnabled && lastInputWasVoice && target.useStreaming) {
+            StreamingSpeechCoordinator()
+        } else {
+            null
+        }
         try {
             client.sendMessage(
                 messages = listOf(AgentMessage.user(text)),
@@ -1327,10 +1465,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     is AgentEvent.TokenDelta -> {
                         run.onToken(event.text.length)
                         appendStreamingDelta(placeholderId, collected, event.text)
+                        speechCoordinator?.feed(event.text)?.forEach { enqueueStreamingSpeech(it) }
                     }
                     is AgentEvent.MessageDelta -> {
                         run.onToken(event.text.length)
                         appendStreamingDelta(placeholderId, collected, event.text)
+                        speechCoordinator?.feed(event.text)?.forEach { enqueueStreamingSpeech(it) }
                     }
                     is AgentEvent.ToolProgress ->
                         com.openclaw.assistant.ui.backend.ToolProgressFeed.push(event)
@@ -1343,6 +1483,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         } catch (e: CancellationException) {
+            cancelStreamingSpeech()
+            ttsManager?.stop()
             withContext(NonCancellable) {
                 removeStreamingPlaceholder(placeholderId)
                 if (collected.isNotBlank()) {
@@ -1357,6 +1499,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } finally {
             activeClient = null
+        }
+
+        if (speechCoordinator != null) {
+            val tail = speechCoordinator.flush()
+            if (speechCoordinator.hasSpoken) {
+                if (tail.isNotBlank()) enqueueStreamingSpeech(tail)
+                awaitStreamingSpeech()
+                lastReplySpokenByStream = true
+            } else {
+                lastReplySpokenByStream = false
+            }
         }
 
         val finalText = collected.toString()

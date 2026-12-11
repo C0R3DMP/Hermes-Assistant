@@ -29,6 +29,9 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     private var isInitialized = false
     private var pendingSpeak: (() -> Unit)? = null
     private val settings = SettingsRepository.getInstance(context)
+    private val audioManager =
+        context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+    private var focusRequest: android.media.AudioFocusRequest? = null
     
     init {
         initialize()
@@ -66,39 +69,90 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     
     private fun onInitSuccess() {
         isInitialized = true
+        try {
+            tts?.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not set audio attributes: ${e.message}")
+        }
         setupVoice()
         pendingSpeak?.invoke()
         pendingSpeak = null
     }
-    
-    private fun setupVoice() {
+
+    /**
+     * Applies the language and the best installed voice for [text].
+     *
+     * The recognizer language is only a fallback: a reply in Arabic to an
+     * English question must be read with an Arabic voice.
+     */
+    private fun setupVoice(text: String? = null) {
         val tts = this.tts ?: return
-        
-        val languageTag = settings.speechLanguage
-        val locale = if (languageTag.isNotEmpty()) {
-            Locale.forLanguageTag(languageTag)
+
+        val fallbackTag = settings.speechLanguage.ifEmpty { null }
+        val locale = if (text.isNullOrBlank()) {
+            fallbackTag?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
         } else {
-            Locale.getDefault()
+            VoiceLanguage.localeFor(text, fallbackTag)
         }
-        
-        val result = tts.setLanguage(locale)
+
+        var result = tts.setLanguage(locale)
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            tts.setLanguage(Locale.US)
+            Log.w(TAG, "No TTS data for $locale, falling back")
+            val fallback = fallbackTag?.let { Locale.forLanguageTag(it) }
+            result = if (fallback != null && fallback != locale) {
+                tts.setLanguage(fallback)
+            } else {
+                TextToSpeech.LANG_NOT_SUPPORTED
+            }
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.setLanguage(Locale.US)
+            }
         }
-        
-        // Set speed
-        tts.setSpeechRate(settings.ttsSpeed)
+
+        tts.setSpeechRate(settings.ttsSpeed.coerceIn(0.5f, 2.0f))
         tts.setPitch(1.0f)
-        
-        // Try to select high-quality voice
+
+        selectBestVoice(tts, tts.language ?: locale)
+    }
+
+    /**
+     * Picks the best installed voice for [target]: offline first, then quality.
+     * Network voices are a last resort because they add startup latency.
+     */
+    private fun selectBestVoice(tts: TextToSpeech, target: Locale) {
         try {
-            val targetLang = tts.language?.language
-            val voices = tts.voices
-            val bestVoice = voices?.filter { it.locale.language == targetLang }
-                ?.firstOrNull { !it.isNetworkConnectionRequired }
-                ?: voices?.firstOrNull { it.locale.language == targetLang }
-            
-            bestVoice?.let { tts.voice = it }
+            val candidates = tts.voices
+                ?.filter { it.locale.language == target.language }
+                ?.filter { voice ->
+                    voice.features?.none { it.contains("notInstalled", ignoreCase = true) } != false
+                }
+                .orEmpty()
+            if (candidates.isEmpty()) return
+
+            val best = candidates.maxByOrNull { voice ->
+                var score = 0
+                if (!voice.isNetworkConnectionRequired) score += 100
+                score += when {
+                    voice.quality >= 400 -> 40
+                    voice.quality >= 300 -> 30
+                    voice.quality >= 200 -> 15
+                    else -> 0
+                }
+                if (voice.locale.country.equals(target.country, ignoreCase = true)) score += 10
+                if (voice.features?.any { it.contains("female", ignoreCase = true) } == true) score += 1
+                score
+            }
+            best?.let {
+                if (tts.voice?.name != it.name) {
+                    tts.voice = it
+                    Log.d(TAG, "Selected voice ${it.name} (${it.locale}, quality=${it.quality}, network=${it.isNetworkConnectionRequired})")
+                }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Error selecting voice: ${e.message}")
         }
@@ -112,7 +166,9 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
         }
         
         val chunks = splitText(text, maxLen * 9 / 10)
-        
+
+        if (isInitialized) setupVoice(text)
+
         for ((index, chunk) in chunks.withIndex()) {
             val success = speakChunk(chunk, index == 0)
             if (!success) {
@@ -144,7 +200,6 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
                 }
                 
                 if (isInitialized) {
-                    setupVoice()
                     tts?.setOnUtteranceProgressListener(listener)
                     val queueMode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                     val speakResult = tts?.speak(text, queueMode, null, utteranceId)
@@ -170,10 +225,42 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     
     override fun stop() {
         tts?.stop()
+        abandonAudioFocus()
+    }
+
+    /**
+     * Speech ducks other audio instead of stopping it, so music resumes after
+     * the answer. Focus is abandoned on done, stop and error.
+     */
+    private fun requestAudioFocus() {
+        if (focusRequest != null) return
+        runCatching {
+            val request = android.media.AudioFocusRequest.Builder(
+                android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+            )
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .setOnAudioFocusChangeListener { }
+                .build()
+            focusRequest = request
+            audioManager.requestAudioFocus(request)
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        runCatching {
+            focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        }
+        focusRequest = null
     }
     
     override fun shutdown() {
         tts?.shutdown()
+        abandonAudioFocus()
         isInitialized = false
     }
     
@@ -195,21 +282,25 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
                 trySend(TTSState.Speaking)
             }
             override fun onDone(utteranceId: String?) {
+                abandonAudioFocus()
                 trySend(TTSState.Done)
                 close()
             }
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                abandonAudioFocus()
                 trySend(TTSState.Error(context.getString(R.string.tts_error_stopped)))
                 close()
             }
             override fun onError(utteranceId: String?) {
+                abandonAudioFocus()
                 trySend(TTSState.Error(context.getString(R.string.tts_error_generic)))
                 close()
             }
         }
 
         if (isInitialized) {
-            setupVoice()
+            setupVoice(text)
+            requestAudioFocus()
             trySend(TTSState.Preparing)
             tts?.setOnUtteranceProgressListener(listener)
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)

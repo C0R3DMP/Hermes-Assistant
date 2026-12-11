@@ -189,9 +189,9 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_RESUME_LATEST_SESSION, false)
         set(value) = prefs.edit().putBoolean(KEY_RESUME_LATEST_SESSION, value).apply()
 
-    // TTS Speed
+    // TTS Speed (1.0 is the most natural rate for most engines)
     var ttsSpeed: Float
-        get() = prefs.getFloat(KEY_TTS_SPEED, 1.2f)
+        get() = prefs.getFloat(KEY_TTS_SPEED, 1.0f)
         set(value) = prefs.edit().putFloat(KEY_TTS_SPEED, value).apply()
 
     // TTS Engine

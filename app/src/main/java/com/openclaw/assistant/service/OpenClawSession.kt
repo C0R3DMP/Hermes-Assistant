@@ -166,9 +166,10 @@ class OpenClawSession(
     private val lifecycleRegistry = androidx.lifecycle.LifecycleRegistry(this)
     private val savedStateRegistryController = androidx.savedstate.SavedStateRegistryController.create(this)
     
-    // Audio Cue
+    // Audio Cue (short, non-looping, follows the Voice Cues setting)
     private val toneGenerator = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 100)
     private val toneGeneratorReleased = AtomicBoolean(false)
+    private val voiceCues = com.openclaw.assistant.speech.VoiceCuePlayer(context.applicationContext)
 
     private fun playTone(tone: Int, durationMs: Int = -1) {
         if (toneGeneratorReleased.get()) return
@@ -351,6 +352,7 @@ class OpenClawSession(
         cancelWaitPhraseTimer()
         stopThinkingSound()
         stopAuxiliarySpeech()
+        voiceCues.stop()
         abandonAudioFocus()
         SessionForegroundService.stop(context)
         scope.cancel()
@@ -379,6 +381,7 @@ class OpenClawSession(
 
         SessionForegroundService.stop(context)
         ttsManager.shutdown()
+        voiceCues.release()
         toneGeneratorReleased.set(true)
         toneGenerator.release()
         releaseWakeLock()
@@ -438,7 +441,7 @@ class OpenClawSession(
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     audioFocusRequest = android.media.AudioFocusRequest.Builder(
-                        android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                        android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                     ).build()
                     audioManager.requestAudioFocus(audioFocusRequest!!)
                 } else {
@@ -454,7 +457,7 @@ class OpenClawSession(
                             is SpeechResult.Ready -> {
                                 Log.d(TAG, "SpeechResult.Ready received, transitioning to LISTENING")
                                 currentState.value = AssistantState.LISTENING
-                                playTone(android.media.ToneGenerator.TONE_PROP_BEEP)
+                                voiceCues.play(com.openclaw.assistant.speech.VoiceCue.LISTENING)
                             }
                             is SpeechResult.Processing -> {
                                 // No sound here - thinking ACK sound will play when AI starts processing
@@ -539,26 +542,20 @@ class OpenClawSession(
     private var thinkingSoundJob: Job? = null
 
     private fun startThinkingSound() {
-        thinkingSoundJob?.cancel()
-        if (!settings.thinkingSoundEnabled) return
-        thinkingSoundJob = scope.launch {
-            delay(2000)
-            while (isActive) {
-                playTone(android.media.ToneGenerator.TONE_SUP_RINGTONE, 100)
-                delay(3000)
-            }
-        }
+        // One short cue only. A repeating loop is confusing and annoying.
+        voiceCues.play(com.openclaw.assistant.speech.VoiceCue.PROCESSING)
     }
 
     private fun stopThinkingSound() {
-        thinkingSoundJob?.cancel()
-        thinkingSoundJob = null
+        voiceCues.stop()
     }
 
     private fun sendToOpenClaw(message: String) {
         Log.d(TAG, "sendToOpenClaw() called, transitioning to THINKING")
         currentState.value = AssistantState.THINKING
-        playTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
+        // The microphone is closed now, so do not keep exclusive audio focus
+        // while the model is thinking.
+        abandonAudioFocus()
         startThinkingSound()
         displayText.value = ""
 
@@ -912,6 +909,7 @@ class OpenClawSession(
         stopAuxiliarySpeech()
         listeningJob?.cancel()
         sendPauseBroadcast()
+        voiceCues.stop()
         ignoreNextTtsStop = true
         ttsManager.stop()
         speakingJob?.cancel()
@@ -950,6 +948,9 @@ class OpenClawSession(
                             is TTSState.Speaking -> {
                                 Log.d(TAG, "TTS Speaking")
                                 stopThinkingSound()
+                                if (currentState.value != AssistantState.SPEAKING) {
+                                    voiceCues.play(com.openclaw.assistant.speech.VoiceCue.RESPONSE)
+                                }
                                 currentState.value = AssistantState.SPEAKING
                                 // Barge-inが有効な場合、読み上げ開始時にHotwordServiceを再開する
                                 if (settings.ttsBargeInEnabled) {
