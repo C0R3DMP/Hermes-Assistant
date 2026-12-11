@@ -630,8 +630,8 @@ fun ChatScreen(
             onStopSpeaking = onStopSpeaking,
             onRetry = onStartListening,
             onClose = {
-                onStopListening()
-                onStopSpeaking()
+                // The ViewModel closes the session: it cancels the voice
+                // request, stops speech, cues and the microphone.
                 onVoiceModeChanged(false)
                 voiceModeOpen = false
             },

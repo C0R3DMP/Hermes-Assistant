@@ -28,6 +28,7 @@ import com.openclaw.assistant.speech.TTSState
 import com.openclaw.assistant.speech.VoiceCue
 import com.openclaw.assistant.speech.VoiceCuePlayer
 import com.openclaw.assistant.speech.StreamingSpeechCoordinator
+import com.openclaw.assistant.ui.voice.VoiceSessionGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
@@ -100,6 +101,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val nodeRuntime = (application as OpenClawApplication).nodeRuntime
     private val speechManager = SpeechRecognizerManager(application)
     private val voiceCues = com.openclaw.assistant.speech.VoiceCuePlayer(application)
+    private val voiceSession = VoiceSessionGuard()
+    /**
+     * Session that owns the reply that is streaming or speaking now.
+     * Null for text chat, which Voice Mode never owns.
+     */
+    @Volatile
+    private var activeVoiceToken: VoiceSessionGuard.Token? = null
     private val useNodeChat: Boolean
         get() = settings.useNodeChat
 
@@ -523,6 +531,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun sendMessage(text: String) {
         if (text.isBlank() && _uiState.value.attachments.isEmpty()) return
 
+        // A voice message belongs to the open Voice Mode session. Its token
+        // makes late speech from this reply invalid after the screen closes.
+        val fromVoiceMode = voiceSession.isOpen && lastInputWasVoice
+        activeVoiceToken = if (fromVoiceMode) voiceSession.beginRequest(fromVoiceMode = true) else {
+            voiceSession.beginRequest(fromVoiceMode = false)
+            null
+        }
+
         if (shouldUseNodeChatForCurrentTarget()) {
             // Check gateway health before sending; if not ready, show a clear error
             // instead of letting the message silently fail inside ChatController.
@@ -715,6 +731,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun cancelActiveRequest() {
         val client = activeClient
+        voiceSession.endRequest()
         activeChatJob?.cancel()
         activeChatJob = null
         activeClient = null
@@ -729,6 +746,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false) {
+        voiceSession.endRequest()
+        if (!voiceSession.canSpeak(activeVoiceToken)) {
+            // The Voice Mode session that asked for this reply is closed.
+            // Keep the text, but do not speak it and do not listen again.
+            pendingNodeChatTts = false
+            releaseWakeLock()
+            sendResumeBroadcast()
+            return
+        }
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopAuxiliarySpeech()
@@ -940,11 +966,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Called by the chat screen when Voice Mode opens or closes. */
     fun setVoiceModeActive(active: Boolean) {
-        _uiState.update { it.copy(voiceModeActive = active) }
-        if (!active) {
-            cancelStreamingSpeech()
-            voiceCues.stop()
-            _uiState.update { it.copy(voiceInputLevel = 0f) }
+        if (active) {
+            voiceSession.open()
+            _uiState.update { it.copy(voiceModeActive = true) }
+            return
+        }
+
+        // Closing Voice Mode ends the session before anything else runs, so a
+        // late reply, cue or queued sentence cannot reach the next session.
+        val closeResult = voiceSession.close()
+        _uiState.update { it.copy(voiceModeActive = false, voiceInputLevel = 0f) }
+
+        // Release the microphone and the recognizer.
+        lastInputWasVoice = false
+        listeningJob?.cancel()
+        listeningJob = null
+        runCatching { speechManager.destroy() }
+
+        // Stop TTS, queued speech segments, waiting cues and audio focus.
+        stopSpeaking()
+
+        // Cancel only a request that this Voice Mode session started.
+        if (closeResult.cancelVoiceRequest) {
+            if (pendingNodeChatTts) {
+                pendingNodeChatTts = false
+                nodeRuntime.abortChat()
+            }
+            cancelActiveRequest()
         }
     }
 
@@ -982,6 +1030,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 cancelSupersededSpeech(previousJob)
                 ensureCurrentSpeechRequest(requestId)
+                if (!voiceSession.canSpeak(activeVoiceToken)) return@launch
                 _uiState.update { it.copy(isPreparingSpeech = true, isSpeaking = false) }
                 if (lastInputWasVoice) voiceCues.play(VoiceCue.RESPONSE)
 
@@ -1197,6 +1246,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun startThinkingSound() {
         if (!lastInputWasVoice) return
+        if (!voiceSession.canSpeak(activeVoiceToken)) return
         voiceCues.play(VoiceCue.PROCESSING)
     }
 
@@ -1207,6 +1257,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun enqueueStreamingSpeech(segment: String) {
         if (segment.isBlank() || !settings.ttsEnabled) return
+        if (!voiceSession.canSpeak(activeVoiceToken)) return
         val manager = ttsManager?.takeIf { it.isReady() } ?: return
 
         if (streamingSpeechJob?.isActive != true) {

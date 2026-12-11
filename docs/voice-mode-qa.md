@@ -156,7 +156,7 @@ Language setting. A Turkish sentence with no Turkish-specific letter (ç, ğ, ı
 | --- | --- | --- | --- | --- |
 | C1 | Close while recording | Open Voice Mode, start the microphone, tap X. | The microphone is released. The system microphone indicator goes off. No crash. | |
 | C2 | Close while speaking | Start a long reply, tap X during speech. | Speech stops. The chat screen shows the reply as text. | |
-| C3 | Close while thinking | Send a voice request, tap X before the reply starts. | Documented current behaviour: the request is not cancelled. The reply appears in the text chat and may still be spoken. Confirm that this is what you want. | |
+| C3 | Close while thinking | Send a voice request, tap X before the reply starts. | The request is cancelled on the backend. The microphone closes. No speech starts after the close. Any text that already arrived stays in the chat as a partial reply. | |
 | C4 | Screen off | Lock the screen during a voice request. | The session continues to the end of the reply (wake lock). | |
 
 ### Backend and continuity
@@ -184,8 +184,10 @@ Language setting. A Turkish sentence with no Turkish-specific letter (ç, ğ, ı
   check that the voice is present. If it is missing, the reply may be silent or
   read with the wrong accent.
 - Cues stay silent in vibrate mode by design (`VoiceCuePolicy`).
-- Closing Voice Mode during thinking does not cancel the request (item C3). The
-  chat answer still arrives. Decide if this is the wanted behaviour.
+- Language detection is a heuristic. A very short or unclear Latin text (for
+  example "ok") stays unknown, and the app then uses the Speech Language
+  setting as the fallback. A single rare English word that looks like a
+  Turkish ending can still be misread.
 - The system voice session (`OpenClawSession`) has no automated test for the new
   cue and audio focus changes.
 
@@ -195,7 +197,7 @@ These were run on the build machine at commit `7b5f412`, before this checklist.
 
 | Check | Result |
 | --- | --- |
-| `:app:testStandardDebugUnitTest` | 264 tests, 0 failures, 3 skipped (live Hermes tests need environment variables) |
+| `:app:testStandardDebugUnitTest` | 279 tests, 0 failures, 3 skipped (live Hermes tests need environment variables) |
 | `:app:compileStandardDebugKotlin` | Build successful |
 | `:app:lintStandardDebug` | 0 errors, 729 warnings, 14 hints |
 | `:app:assembleStandardDebug` | Build successful |
@@ -207,6 +209,8 @@ Voice-specific unit tests:
 - `StreamingSpeechCoordinatorTest`: stream text to sentence segments.
 - `VoicePhaseTest`: UI state mapping.
 - `VoiceCuePolicyTest`: setting, silent mode, vibrate mode and volume gates.
+- `VoiceSessionGuardTest`: close during generation, close with queued speech,
+  close during text chat, reopen after close, rapid open and close.
 
 These tests use the JVM. They do not use the microphone, the speaker, a real
 recognizer, a real TTS engine or a phone.

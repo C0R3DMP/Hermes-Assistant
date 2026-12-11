@@ -36,6 +36,72 @@ class VoiceLanguageTest {
     }
 
     @Test
+    fun detectsTurkishSentenceWithoutSpecialCharacters() {
+        // No ç, ğ, ı, ö, ş or ü. Only Turkish words carry the sentence.
+        assertEquals(
+            VoiceLanguage.SpokenLanguage.TURKISH,
+            VoiceLanguage.detect("Evet, bu bir test."),
+        )
+    }
+
+    @Test
+    fun detectsTurkishSentenceFromSuffixesOnly() {
+        assertEquals(
+            VoiceLanguage.SpokenLanguage.TURKISH,
+            VoiceLanguage.detect("Kitaplar masada duruyor."),
+        )
+    }
+
+    @Test
+    fun detectsAsciiTurkishQuestion() {
+        assertEquals(
+            VoiceLanguage.SpokenLanguage.TURKISH,
+            VoiceLanguage.detect("Bu ne demek?"),
+        )
+    }
+
+    @Test
+    fun detectsTurkishWithSpecialCharacters() {
+        assertEquals(
+            VoiceLanguage.SpokenLanguage.TURKISH,
+            VoiceLanguage.detect("Güzel bir gün, teşekkürler."),
+        )
+    }
+
+    @Test
+    fun shortTurkishGreetingIsTurkish() {
+        assertEquals(
+            VoiceLanguage.SpokenLanguage.TURKISH,
+            VoiceLanguage.detect("Merhaba"),
+        )
+    }
+
+    @Test
+    fun ambiguousShortTextIsUnknown() {
+        for (text in listOf("ok", "test", "video", "super", "data")) {
+            assertEquals(
+                "ambiguous short text \"$text\" must not be forced to a language",
+                VoiceLanguage.SpokenLanguage.UNKNOWN,
+                VoiceLanguage.detect(text),
+            )
+        }
+    }
+
+    @Test
+    fun equalTurkishAndEnglishSignalsAreUnknown() {
+        assertEquals(
+            VoiceLanguage.SpokenLanguage.UNKNOWN,
+            VoiceLanguage.detect("tamam okay"),
+        )
+    }
+
+    @Test
+    fun ambiguousTextUsesFallbackLanguage() {
+        val locale = VoiceLanguage.localeFor("ok", fallbackTag = "tr-TR")
+        assertEquals("tr", locale.language)
+    }
+
+    @Test
     fun shortEnglishSentenceWithOneTurkishWordStaysEnglish() {
         // "tamam" has no Turkish-only letter, so it is plain Latin.
         assertEquals(
