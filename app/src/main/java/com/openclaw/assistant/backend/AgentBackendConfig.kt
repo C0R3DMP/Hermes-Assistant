@@ -20,6 +20,8 @@ data class AgentBackendConfig(
     val modelName: String? = null,
     val useRunsApi: Boolean = true,
     val useStreaming: Boolean = true,
+    /** TCP connect timeout in seconds. Null uses the client default (20s). */
+    val connectTimeoutSeconds: Int? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     /**

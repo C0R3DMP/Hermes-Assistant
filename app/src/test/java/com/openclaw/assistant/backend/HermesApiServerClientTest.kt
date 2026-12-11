@@ -1,6 +1,7 @@
 package com.openclaw.assistant.backend
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,9 +20,9 @@ class HermesApiServerClientTest {
         ),
     )
 
-    @Test fun `chat body uses default model when none provided`() {
+    @Test fun `chat body omits model when none provided`() {
         val body = client().buildChatRequestBody(listOf(AgentMessage.user("hi")), stream = true)
-        assertTrue(body.contains("\"model\":\"default\""))
+        assertFalse("body must not send a placeholder model", body.contains("\"model\""))
         assertTrue(body.contains("\"stream\":true"))
         assertTrue(body.contains("\"role\":\"user\""))
         assertTrue(body.contains("\"content\":\"hi\""))
@@ -33,7 +34,7 @@ class HermesApiServerClientTest {
         assertTrue(body.contains("\"stream\":false"))
     }
 
-    @Test fun `runs body includes Hermes input and message history`() {
+    @Test fun `runs body includes Hermes input and conversation history`() {
         val body = client(useRunsApi = true).buildRunsRequestBody(
             listOf(
                 AgentMessage.system("be concise"),
@@ -41,11 +42,36 @@ class HermesApiServerClientTest {
                 AgentMessage.assistant("ok"),
                 AgentMessage.user("latest"),
             ),
+            sessionId = "session-1",
         )
-        assertTrue(body.contains("\"model\":\"default\""))
+        assertFalse("Runs API does not read 'messages'", body.contains("\"messages\""))
+        assertTrue(body.contains("\"model\":\"default\"") == false)
         assertTrue(body.contains("\"input\":\"latest\""))
+        assertTrue(body.contains("\"session_id\":\"session-1\""))
+        assertTrue(body.contains("\"conversation_history\""))
         assertTrue(body.contains("\"role\":\"system\""))
         assertTrue(body.contains("\"content\":\"first\""))
+    }
+
+    @Test fun `runs body omits empty session id and history for a single turn`() {
+        val body = client(useRunsApi = true).buildRunsRequestBody(listOf(AgentMessage.user("hello")))
+        assertTrue(body.contains("\"input\":\"hello\""))
+        assertFalse(body.contains("session_id"))
+        assertFalse(body.contains("conversation_history"))
+    }
+
+    @Test fun `legacy placeholder model is treated as unset`() {
+        val body = client(model = "default").buildChatRequestBody(listOf(AgentMessage.user("hi")), stream = false)
+        assertNull(client(model = "default").modelNameOrNull)
+        assertFalse(body.contains("\"model\""))
+    }
+
+    @Test fun `arabic and emoji content is sent unescaped`() {
+        val body = client().buildChatRequestBody(
+            listOf(AgentMessage.user("مرحبا بالعالم 👋")),
+            stream = false,
+        )
+        assertTrue(body.contains("مرحبا بالعالم 👋"))
     }
 
     @Test fun `tool progress event is parsed to ToolProgress`() {

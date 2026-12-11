@@ -631,7 +631,7 @@ class OpenClawSession(
             if (isOpenClawVoiceTarget()) {
                 sendViaGateway(message)
             } else {
-                sendViaHttp(message)
+                sendViaHttp(message, voiceBackendId)
             }
         }
     }
@@ -802,17 +802,20 @@ class OpenClawSession(
         }
     }
 
-    private suspend fun sendViaHttp(message: String) {
+    private suspend fun sendViaHttp(message: String, backendId: String? = null) {
         val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
 
         startWaitPhraseTimer()
 
-        // Route through the configured Primary backend first. Older installs
-        // without migrated backend records fall through to the legacy HTTP path.
+        // Route through the backend VoiceBackendSelector picked (Hermes vs
+        // OpenClaw voice target). Falling back to Primary only when no target
+        // was resolved. Older installs without migrated backend records fall
+        // through to the legacy HTTP path.
         val primaryReply = try {
-            com.openclaw.assistant.backend.PrimaryBackendDispatcher.sendPrimary(
+            com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
                 context = context,
                 userText = message,
+                backendId = backendId,
                 sessionId = settings.sessionId,
                 agentId = agentId,
             )

@@ -60,7 +60,8 @@ class HermesEndpointRacer(
                 val elapsed = System.currentTimeMillis() - started
                 if (resp.isSuccessful) return@withContext Outcome(candidate, true, elapsed, resp.code)
                 if (resp.code == 404) {
-                    val healthReq = Request.Builder().url(HermesUrl.healthUrl(candidate)).apply {
+                    // /health is the documented liveness endpoint (also aliased at /v1/health).
+                    val healthReq = Request.Builder().url(HermesUrl.rootHealthUrl(candidate)).apply {
                         token?.takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") }
                     }.get().build()
                     httpClient.newCall(healthReq).execute().use { h ->

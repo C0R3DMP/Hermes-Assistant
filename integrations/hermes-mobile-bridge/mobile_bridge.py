@@ -67,7 +67,9 @@ class MobileBridge:
         envelope = self._post("/execute", payload)
         status = envelope.get("status")
         if status == "completed":
-            return envelope.get("result") or {}
+            # Keep falsy results (`false`, `0`, `""`) instead of replacing them
+            # with an empty object.
+            return envelope["result"] if "result" in envelope else {}
         err = envelope.get("error") or {}
         raise MobileBridgeError(
             err.get("message") or f"Mobile bridge returned status={status!r}",
@@ -76,6 +78,29 @@ class MobileBridge:
 
     def cancel(self, request_id: str) -> Mapping[str, Any]:
         return self._post(f"/cancel/{request_id}", {})
+
+    def pair(self, code: str) -> Mapping[str, Any]:
+        """Redeem a one-shot 6-character pairing code for a bridge token.
+
+        Unauthenticated by design: the pairing code itself is the credential
+        and expires after five minutes.
+        """
+        if not code or not code.strip():
+            raise MobileBridgeError("Pairing code is empty")
+        return self._request("POST", "/pair", json={"code": code.strip().upper()}, auth=False)
+
+    def grants(self) -> Mapping[str, Any]:
+        return self._get("/grants")
+
+    def revoke(self, capability: Optional[str] = None, all_grants: bool = False) -> Mapping[str, Any]:
+        payload: dict = {}
+        if all_grants:
+            payload["all"] = "true"
+        elif capability:
+            payload["capability"] = capability
+        else:
+            raise MobileBridgeError("revoke needs a capability or all_grants=True")
+        return self._post("/revoke", payload)
 
     # ----- internals ---------------------------------------------------
 
@@ -98,8 +123,19 @@ class MobileBridge:
         except requests.RequestException as exc:
             raise MobileBridgeError(f"Mobile bridge transport error: {exc}") from exc
         if resp.status_code >= 400:
+            code = None
+            try:
+                body = resp.json()
+                if isinstance(body, Mapping):
+                    err = body.get("error")
+                    if isinstance(err, Mapping):
+                        code = err.get("code")
+                    code = code or body.get("code")
+            except ValueError:
+                pass
             raise MobileBridgeError(
                 f"Mobile bridge HTTP {resp.status_code}: {resp.text[:200]}",
+                code=code,
                 http_status=resp.status_code,
             )
         try:

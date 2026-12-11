@@ -83,7 +83,8 @@ fun BackendEditorScreen(existingId: String?, onDone: () -> Unit) {
     var host by remember { mutableStateOf(existing?.host.orEmpty()) }
     var port by remember { mutableStateOf(existing?.port?.toString().orEmpty()) }
     var useTls by remember { mutableStateOf(existing?.useTls ?: true) }
-    var modelName by remember { mutableStateOf(existing?.modelName ?: "default") }
+    var modelName by remember { mutableStateOf(existing?.modelName.orEmpty()) }
+    var connectTimeout by remember { mutableStateOf(existing?.connectTimeoutSeconds?.toString().orEmpty()) }
     var agentContextName by remember { mutableStateOf(existing?.agentContextName.orEmpty()) }
     var agentContextDetail by remember { mutableStateOf(existing?.agentContextDetail.orEmpty()) }
     var preferredEndpointRole by remember { mutableStateOf(existing?.preferredEndpointRole.orEmpty()) }
@@ -97,7 +98,6 @@ fun BackendEditorScreen(existingId: String?, onDone: () -> Unit) {
     var hermesModels by remember { mutableStateOf<List<HermesModelOption>>(emptyList()) }
     var hermesProviders by remember { mutableStateOf<List<String>>(emptyList()) }
     val scope = rememberCoroutineScope()
-    val defaultModelName = "default"
     val inspectingAgentContext = stringResource(R.string.backend_inspecting_agent_context)
     val loadingHermesModels = stringResource(R.string.backend_loading_hermes_models)
     val applyingHermesModel = stringResource(R.string.backend_applying_hermes_model)
@@ -166,6 +166,7 @@ fun BackendEditorScreen(existingId: String?, onDone: () -> Unit) {
                         agentContextName = agentContextName,
                         agentContextDetail = agentContextDetail,
                         preferredEndpointRole = preferredEndpointRole,
+                        connectTimeoutSeconds = connectTimeout,
                     )
                     scope.launch {
                         status = inspectingAgentContext
@@ -196,10 +197,17 @@ fun BackendEditorScreen(existingId: String?, onDone: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(value = modelName, onValueChange = { modelName = it }, label = { Text(androidx.compose.ui.res.stringResource(com.openclaw.assistant.R.string.av_import_model)) }, modifier = Modifier.fillMaxWidth())
                     Text(androidx.compose.ui.res.stringResource(com.openclaw.assistant.R.string.av_import_model_help), style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = connectTimeout,
+                        onValueChange = { connectTimeout = it.filter(Char::isDigit) },
+                        label = { Text(stringResource(R.string.backend_connect_timeout)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
-                            val config = buildConfig(existing, type, displayName, baseUrl, token, host, port, useTls, modelName, useRunsApi, useStreaming, setPrimary, listOf(lanUrl, tailscaleUrl, publicUrl).filter { it.isNotBlank() }, agentContextName, agentContextDetail, preferredEndpointRole)
+                            val config = buildConfig(existing, type, displayName, baseUrl, token, host, port, useTls, modelName, useRunsApi, useStreaming, setPrimary, listOf(lanUrl, tailscaleUrl, publicUrl).filter { it.isNotBlank() }, agentContextName, agentContextDetail, preferredEndpointRole, connectTimeout)
                             scope.launch {
                                 status = loadingHermesModels
                                 runCatching { HermesConfigApi().fetchCatalog(config) }
@@ -219,12 +227,12 @@ fun BackendEditorScreen(existingId: String?, onDone: () -> Unit) {
                             Text(stringResource(R.string.backend_load_models))
                         }
                         OutlinedButton(onClick = {
-                            val config = buildConfig(existing, type, displayName, baseUrl, token, host, port, useTls, modelName, useRunsApi, useStreaming, setPrimary, listOf(lanUrl, tailscaleUrl, publicUrl).filter { it.isNotBlank() }, agentContextName, agentContextDetail, preferredEndpointRole)
+                            val config = buildConfig(existing, type, displayName, baseUrl, token, host, port, useTls, modelName, useRunsApi, useStreaming, setPrimary, listOf(lanUrl, tailscaleUrl, publicUrl).filter { it.isNotBlank() }, agentContextName, agentContextDetail, preferredEndpointRole, connectTimeout)
                             scope.launch {
                                 status = applyingHermesModel
                                 runCatching { HermesConfigApi().updateModel(config, modelName) }
                                     .onSuccess { state ->
-                                        val saved = config.copy(modelName = state.model ?: modelName.trim().ifBlank { defaultModelName })
+                                        val saved = config.copy(modelName = state.model ?: modelName.trim().ifBlank { null })
                                         repo.upsert(saved)
                                         if (setPrimary) repo.setPrimary(saved.id)
                                         status = hermesModelUpdatedFormat.format(state.model ?: modelName)
@@ -297,14 +305,14 @@ fun BackendEditorScreen(existingId: String?, onDone: () -> Unit) {
             val secondary = listOf(lanUrl, tailscaleUrl, publicUrl).filter { it.isNotBlank() }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
-                    val config = buildConfig(existing, type, displayName, baseUrl, token, host, port, useTls, modelName, useRunsApi, useStreaming, setPrimary, secondary, agentContextName, agentContextDetail, preferredEndpointRole)
+                    val config = buildConfig(existing, type, displayName, baseUrl, token, host, port, useTls, modelName, useRunsApi, useStreaming, setPrimary, secondary, agentContextName, agentContextDetail, preferredEndpointRole, connectTimeout)
                     repo.upsert(config)
                     if (setPrimary) repo.setPrimary(config.id)
                     onDone()
                 }) { Text(stringResource(R.string.save)) }
 
                 Button(onClick = {
-                    val config = buildConfig(existing, type, displayName, baseUrl, token, host, port, useTls, modelName, useRunsApi, useStreaming, setPrimary, secondary, agentContextName, agentContextDetail, preferredEndpointRole)
+                    val config = buildConfig(existing, type, displayName, baseUrl, token, host, port, useTls, modelName, useRunsApi, useStreaming, setPrimary, secondary, agentContextName, agentContextDetail, preferredEndpointRole, connectTimeout)
                     scope.launch {
                         status = testingLabel
                         val r = withContext(Dispatchers.IO) { AgentClientFactory.create(config).testConnection() }
@@ -335,6 +343,7 @@ private fun buildConfig(
     agentContextName: String = "",
     agentContextDetail: String = "",
     preferredEndpointRole: String = "",
+    connectTimeoutSeconds: String = "",
 ): AgentBackendConfig {
     val base = existing ?: AgentBackendConfig(displayName = displayName, type = type)
     return base.copy(
@@ -353,6 +362,7 @@ private fun buildConfig(
         agentContextName = agentContextName.ifBlank { null },
         agentContextDetail = agentContextDetail.ifBlank { null },
         preferredEndpointRole = preferredEndpointRole.ifBlank { null },
+        connectTimeoutSeconds = connectTimeoutSeconds.toIntOrNull()?.takeIf { it in 3..120 },
     )
 }
 

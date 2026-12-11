@@ -9,6 +9,15 @@ import androidx.lifecycle.viewModelScope
 import com.openclaw.assistant.OpenClawApplication
 import com.openclaw.assistant.R
 import com.openclaw.assistant.api.OpenClawClient
+import com.openclaw.assistant.backend.AgentBackendConfig
+import com.openclaw.assistant.backend.AgentClient
+import com.openclaw.assistant.backend.AgentClientFactory
+import com.openclaw.assistant.backend.AgentDiagnostics
+import com.openclaw.assistant.backend.AgentEvent
+import com.openclaw.assistant.backend.AgentMessage
+import com.openclaw.assistant.backend.AgentSendOptions
+import com.openclaw.assistant.backend.BackendRepository
+import com.openclaw.assistant.backend.BackendType
 import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.chat.ChatMarkdownPreprocessor
 import com.openclaw.assistant.gateway.AgentInfo
@@ -18,11 +27,14 @@ import com.openclaw.assistant.speech.TTSManager
 import com.openclaw.assistant.speech.TTSState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
@@ -568,8 +580,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     sendViaSelectedBackendInline(sessionId, text, httpAttachments)
                     return@launch
                 }
-                // Save User Message
-                chatRepository.addMessage(sessionId, text, isUser = true)
+                // The user turn is persisted inside sendViaHttp before any
+                // network call so every backend path keeps history.
                 sendViaHttp(sessionId, text, httpAttachments)
             } catch (e: Exception) {
                 cancelInitialFillerPhrase()
@@ -588,20 +600,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (attachments.isNotEmpty()) {
             throw IllegalStateException("Attachments are only supported with OpenClaw chat in this build.")
         }
-        val userMessage = ChatMessage(text = text, isUser = true)
-        _uiState.update { state ->
-            state.copy(messages = state.messages + userMessage, error = null)
-        }
+        chatRepository.addMessage(sessionId, text, isUser = true)
         val effectiveAgentId = getEffectiveAgentId()
-        val backendText = trySendViaSelectedBackend(sessionId, text, effectiveAgentId)
-            ?: throw IllegalStateException("No backend selected")
-        _uiState.update { state ->
-            state.copy(
-                messages = state.messages + ChatMessage(text = backendText, isUser = false),
-                isThinking = false,
-            )
+        val target = resolveBackendTarget()
+        val backendText = if (target != null && target.type != BackendType.OPENCLAW_GATEWAY) {
+            streamViaAgentClient(target, sessionId, text, effectiveAgentId)
+        } else {
+            val legacy = trySendViaSelectedBackend(sessionId, text, effectiveAgentId)
+                ?: throw IllegalStateException("No backend selected")
+            chatRepository.addMessage(sessionId, legacy, isUser = false)
+            legacy
         }
         stopThinkingSound()
+        _uiState.update { state -> state.copy(isThinking = false) }
         afterResponseReceived(backendText)
     }
 
@@ -611,7 +622,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val effectiveAgentId = getEffectiveAgentId()
 
         chatRepository.applicationScope.launch {
+            activeChatJob = currentCoroutineContext()[Job]
             try {
+                // Persist the user turn before the network call so no backend
+                // path loses conversation history.
+                chatRepository.addMessage(sessionId, text, isUser = true)
+
+                // Hermes / OpenClaw HTTP stream through AgentClient so the reply
+                // renders token by token instead of appearing all at once.
+                // Attachments stay on the legacy OpenClaw HTTP path.
+                val target = resolveBackendTarget()
+                if (target != null &&
+                    target.type != BackendType.OPENCLAW_GATEWAY &&
+                    attachments.isEmpty()
+                ) {
+                    val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId)
+                    stopThinkingSound()
+                    _uiState.update { it.copy(isThinking = false) }
+                    afterResponseReceived(streamed)
+                    return@launch
+                }
+
                 // Route through the selected backend when Chat has an explicit
                 // override, otherwise through the Primary backend. If no
                 // multi-backend config exists yet, fall back to the legacy
@@ -656,13 +687,41 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 )
+            } catch (e: CancellationException) {
+                // User cancelled: keep whatever already arrived, no error banner.
+                cancelInitialFillerPhrase()
+                cancelWaitPhraseTimer()
+                stopThinkingSound()
+                _uiState.update { it.copy(isThinking = false) }
             } catch (e: Exception) {
                 viewModelScope.launch {
                     cancelInitialFillerPhrase()
                     stopThinkingSound()
                     _uiState.update { it.copy(isThinking = false, error = e.message) }
                 }
+            } finally {
+                activeChatJob = null
+                activeClient = null
             }
+        }
+    }
+
+    /**
+     * Cancels the in-flight chat request (streaming or not) and best-effort
+     * stops the run on the Hermes server. Safe to call when idle.
+     */
+    fun cancelActiveRequest() {
+        val client = activeClient
+        activeChatJob?.cancel()
+        activeChatJob = null
+        activeClient = null
+        pendingNodeChatTts = false
+        cancelInitialFillerPhrase()
+        cancelWaitPhraseTimer()
+        stopThinkingSound()
+        _uiState.update { it.copy(isThinking = false) }
+        if (client != null) {
+            viewModelScope.launch { runCatching { client.stopCurrentRun() } }
         }
     }
 
@@ -682,6 +741,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private var lastInputWasVoice = false
     private var listeningJob: kotlinx.coroutines.Job? = null
+
+    /** Chat request currently in flight, used by [cancelActiveRequest]. */
+    private var activeChatJob: Job? = null
+    @Volatile private var activeClient: AgentClient? = null
 
     fun attachSpeechContext(context: Context) {
         speechManager.attachForegroundContext(context)
@@ -1216,6 +1279,117 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             sessionId = sessionId,
             agentId = agentId,
         )?.text
+    }
+
+    /**
+     * The backend the Chat screen should talk to: the explicit Chat selector,
+     * else the persisted Primary backend. Null when no backend exists yet
+     * (legacy single-endpoint installs before migration).
+     */
+    private fun resolveBackendTarget(): AgentBackendConfig? {
+        val ctx = getApplication<Application>().applicationContext
+        val enabled = BackendRepository.getInstance(ctx).backends.value.filter { it.enabled }
+        if (enabled.isEmpty()) return null
+        val overrideId = com.openclaw.assistant.ui.backend.ChatBackendTarget.selectedId.value
+        return overrideId?.let { id -> enabled.firstOrNull { it.id == id } }
+            ?: enabled.firstOrNull { it.isPrimary }
+    }
+
+    /**
+     * Streams one user message through [AgentClient] and renders tokens as they
+     * arrive. Persists the user turn (already saved by the caller) and the final
+     * assistant turn, so conversation history is identical for every backend.
+     *
+     * On cancellation the partial reply is saved instead of being lost.
+     */
+    private suspend fun streamViaAgentClient(
+        target: AgentBackendConfig,
+        sessionId: String,
+        text: String,
+        agentId: String?,
+    ): String {
+        val ctx = getApplication<Application>().applicationContext
+        val client = AgentClientFactory.create(target)
+        activeClient = client
+        val placeholderId = "stream-" + UUID.randomUUID()
+        val collected = StringBuilder()
+        val run = AgentDiagnostics.beginMessage(ctx, target, text.length)
+        try {
+            client.sendMessage(
+                messages = listOf(AgentMessage.user(text)),
+                options = AgentSendOptions(
+                    sessionId = sessionId,
+                    stream = target.useStreaming,
+                    extra = mapOf("agentId" to agentId.orEmpty()),
+                ),
+            ).collect { event ->
+                when (event) {
+                    is AgentEvent.TokenDelta -> {
+                        run.onToken(event.text.length)
+                        appendStreamingDelta(placeholderId, collected, event.text)
+                    }
+                    is AgentEvent.MessageDelta -> {
+                        run.onToken(event.text.length)
+                        appendStreamingDelta(placeholderId, collected, event.text)
+                    }
+                    is AgentEvent.ToolProgress ->
+                        com.openclaw.assistant.ui.backend.ToolProgressFeed.push(event)
+                    is AgentEvent.Completed -> {
+                        if (collected.isEmpty()) collected.append(event.finalText)
+                    }
+                    is AgentEvent.Error ->
+                        throw RuntimeException("${target.displayName} error: ${event.message}", event.cause)
+                    else -> Unit
+                }
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                removeStreamingPlaceholder(placeholderId)
+                if (collected.isNotBlank()) {
+                    chatRepository.addMessage(sessionId, collected.toString(), isUser = false)
+                }
+                run.error("Cancelled")
+            }
+            throw e
+        } catch (e: Throwable) {
+            removeStreamingPlaceholder(placeholderId)
+            run.error(e.message ?: e.javaClass.simpleName)
+            throw e
+        } finally {
+            activeClient = null
+        }
+
+        val finalText = collected.toString()
+        removeStreamingPlaceholder(placeholderId)
+        if (finalText.isBlank()) {
+            throw IllegalStateException(
+                "${target.displayName} returned an empty response. Check the backend model/provider configuration.",
+            )
+        }
+        chatRepository.addMessage(sessionId, finalText, isUser = false)
+        run.complete(finalText.length)
+        return finalText
+    }
+
+    /** Adds or updates the in-progress assistant bubble for the current stream. */
+    private fun appendStreamingDelta(placeholderId: String, collected: StringBuilder, delta: String) {
+        collected.append(delta)
+        val text = collected.toString()
+        _uiState.update { state ->
+            val exists = state.messages.any { it.id == placeholderId }
+            val messages = if (exists) {
+                state.messages.map { if (it.id == placeholderId) it.copy(text = text) else it }
+            } else {
+                state.messages + ChatMessage(id = placeholderId, text = text, isUser = false)
+            }
+            state.copy(messages = messages, isThinking = false)
+        }
+    }
+
+    private fun removeStreamingPlaceholder(placeholderId: String) {
+        _uiState.update { state ->
+            state.copy(messages = state.messages.filterNot { it.id == placeholderId })
+        }
     }
 
     private suspend fun resolveSelectedOpenClawModel(): String? {

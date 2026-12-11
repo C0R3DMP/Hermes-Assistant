@@ -31,8 +31,10 @@
 > generate an API key, and add it in **Settings → Backends → Add Hermes
 > API Server**. WakeHermesClaw accepts both `http://host:8642` and
 > `http://host:8642/v1`. Authentication uses `Authorization: Bearer
-> <key>`; the default model name is `hermes-agent`. Connection test
-> calls `GET /v1/models` and falls back to `/health`.
+> <key>`. Leave the model field empty to use the Hermes default agent;
+> pick a name from `GET /v1/models` only when you configured one.
+> Connection test calls `GET /v1/models` and falls back to `/health`.
+> Full setup, endpoints and troubleshooting: [docs/hermes-backend.md](docs/hermes-backend.md).
 >
 > **WakeHermesClaw shared agent controls.** The app includes 6-character
 > bridge pairing codes, deep-link setup payloads, multi-endpoint candidates

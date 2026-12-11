@@ -1,9 +1,12 @@
 package com.openclaw.assistant.backend
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -20,23 +23,36 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.BufferedReader
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Client for a Hermes API Server (https://github.com/hermes/agent). Speaks both the
- * OpenAI-compatible `/v1/chat/completions` API and the Hermes-native `/v1/runs` API.
+ * Client for a Hermes API Server (https://github.com/NousResearch/hermes-agent).
+ * Speaks both the OpenAI-compatible `/v1/chat/completions` API and the
+ * Hermes-native `/v1/runs` API.
  *
  * The client is intentionally stateless apart from `currentCall` which tracks the
- * in-flight HTTP call so [stopCurrentRun] can cancel it and (for Runs API) also issue
- * a server-side stop request.
+ * in-flight HTTP call so [stopCurrentRun] can cancel it and (for the Runs API) also
+ * issue a server-side stop request.
+ *
+ * Behaviour notes (verified against the Hermes API Server implementation):
+ *  - The `model` field is omitted when the user has not configured one. Hermes
+ *    treats an unknown model name as an upstream provider model id, so sending a
+ *    placeholder such as `default` makes the request fail.
+ *  - The Runs API takes `input`, optional `session_id` and optional
+ *    `conversation_history` (array of `{role, content}`). It does not read
+ *    `messages`, so history is sent as `conversation_history` instead.
+ *  - If the Runs API is not available (`404`/`405`) the client falls back to
+ *    `/v1/chat/completions` so older Hermes builds keep working.
  */
 class HermesApiServerClient(
     override val config: AgentBackendConfig,
-    private val httpClient: OkHttpClient = defaultHttpClient(),
+    httpClient: OkHttpClient? = null,
     private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true },
 ) : AgentClient {
+
+    private val httpClient: OkHttpClient =
+        httpClient ?: defaultHttpClient(config.connectTimeoutSeconds)
 
     @Volatile private var currentCall: Call? = null
     @Volatile private var currentRunId: String? = null
@@ -54,10 +70,18 @@ class HermesApiServerClient(
             if (cached != null) return cached
             return config.baseUrl ?: error("Hermes backend has no baseUrl")
         }
+
     private val token: String?
         get() = config.apiKeyOrToken?.takeIf { it.isNotBlank() }
-    private val modelName: String
-        get() = config.modelName?.takeIf { it.isNotBlank() } ?: "default"
+
+    /**
+     * The configured model, or null when unset. Treats the legacy placeholder
+     * value `default` as unset so old saved backends do not send a model name
+     * that Hermes would forward to the provider verbatim.
+     */
+    internal val modelNameOrNull: String?
+        get() = config.modelName?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals("default", ignoreCase = true) }
 
     private fun candidateEndpoints(): List<String> = buildList {
         config.baseUrl?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -77,7 +101,7 @@ class HermesApiServerClient(
         return config.baseUrl ?: error("Hermes backend has no baseUrl")
     }
 
-    override suspend fun testConnection(): ConnectionTestResult {
+    override suspend fun testConnection(): ConnectionTestResult = withContext(Dispatchers.IO) {
         // Race all configured endpoints. Caches the winner so subsequent
         // streaming requests don't re-probe.
         val candidates = candidateEndpoints()
@@ -86,36 +110,49 @@ class HermesApiServerClient(
             if (outcome != null && outcome.ok) {
                 HermesEndpointSelection.remember(config.id, outcome.url)
                 val tag = if (outcome.url == config.baseUrl) "OK" else "OK via ${outcome.url}"
-                return ConnectionTestResult(true, tag, outcome.latencyMs)
+                return@withContext ConnectionTestResult(true, tag, outcome.latencyMs)
             }
-            if (outcome != null) return ConnectionTestResult(false, outcome.errorMessage ?: "HTTP ${outcome.httpStatus}")
-            return ConnectionTestResult(false, "No endpoints reachable")
+            if (outcome != null) {
+                return@withContext ConnectionTestResult(
+                    false,
+                    outcome.errorMessage ?: "HTTP ${outcome.httpStatus}",
+                    outcome.latencyMs,
+                )
+            }
+            return@withContext ConnectionTestResult(false, "No endpoints reachable")
         }
-        return try {
+        try {
             val started = System.currentTimeMillis()
             val req = authed(Request.Builder().url(HermesUrl.modelsUrl(baseUrl)).get()).build()
             httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     ConnectionTestResult(true, "OK", System.currentTimeMillis() - started)
                 } else if (resp.code == 404) {
-                    val healthReq = authed(Request.Builder().url(HermesUrl.healthUrl(baseUrl)).get()).build()
-                    httpClient.newCall(healthReq).execute().use { h ->
-                        if (h.isSuccessful) ConnectionTestResult(true, "OK (via /health)", System.currentTimeMillis() - started)
-                        else {
-                            val rootHealthReq = authed(Request.Builder().url(HermesUrl.rootHealthUrl(baseUrl)).get()).build()
-                            httpClient.newCall(rootHealthReq).execute().use { root ->
-                                if (root.isSuccessful) {
-                                    ConnectionTestResult(true, "OK (via root /health)", System.currentTimeMillis() - started)
-                                } else {
-                                    ConnectionTestResult(false, "HTTP ${root.code}")
-                                }
-                            }
-                        }
-                    }
+                    // Older Hermes builds do not expose /v1/models. /health is the
+                    // documented liveness endpoint (also aliased under /v1).
+                    probeHealth(started)
+                } else if (resp.code == 401 || resp.code == 403) {
+                    ConnectionTestResult(false, "Authentication failed (HTTP ${resp.code}). Check the API key.")
                 } else ConnectionTestResult(false, "HTTP ${resp.code}")
             }
         } catch (e: Exception) {
-            ConnectionTestResult(false, e.message ?: e.javaClass.simpleName)
+            ConnectionTestResult(false, describeNetworkFailure(e))
+        }
+    }
+
+    private fun probeHealth(started: Long): ConnectionTestResult {
+        val rootReq = authed(Request.Builder().url(HermesUrl.rootHealthUrl(baseUrl)).get()).build()
+        httpClient.newCall(rootReq).execute().use { root ->
+            if (root.isSuccessful) {
+                return ConnectionTestResult(true, "OK (via /health)", System.currentTimeMillis() - started)
+            }
+            if (root.code == 401 || root.code == 403) {
+                return ConnectionTestResult(
+                    false,
+                    "Authentication failed (HTTP ${root.code}). Check the API key.",
+                )
+            }
+            return ConnectionTestResult(false, "HTTP ${root.code}")
         }
     }
 
@@ -131,10 +168,16 @@ class HermesApiServerClient(
         val cancelled = currentCall?.also { it.cancel() } != null
         val runId = currentRunId
         if (runId != null) {
-            try {
-                val req = authed(Request.Builder().url(HermesUrl.runStopUrl(resolveBaseUrl(), runId)).post(EMPTY_JSON_BODY)).build()
-                httpClient.newCall(req).execute().close()
-            } catch (_: Exception) { /* best-effort */ }
+            withContext(Dispatchers.IO) {
+                try {
+                    val req = authed(
+                        Request.Builder()
+                            .url(HermesUrl.runStopUrl(resolveBaseUrl(), runId))
+                            .post(EMPTY_JSON_BODY),
+                    ).build()
+                    httpClient.newCall(req).execute().close()
+                } catch (_: Exception) { /* best-effort */ }
+            }
         }
         currentCall = null
         currentRunId = null
@@ -143,36 +186,50 @@ class HermesApiServerClient(
 
     internal fun buildChatRequestBody(messages: List<AgentMessage>, stream: Boolean): String =
         buildJsonObject {
-            put("model", modelName)
+            modelNameOrNull?.let { put("model", it) }
             put("stream", stream)
-            put("messages", buildJsonArray {
-                messages.forEach { m ->
-                    add(buildJsonObject {
-                        put("role", m.role)
-                        put("content", m.content)
-                    })
-                }
-            })
+            put("messages", messageArray(messages))
         }.toString()
 
-    internal fun buildRunsRequestBody(messages: List<AgentMessage>): String =
-        buildJsonObject {
-            put("model", modelName)
-            put("input", runsInput(messages))
-            put("messages", buildJsonArray {
-                messages.forEach { m ->
-                    add(buildJsonObject {
-                        put("role", m.role)
-                        put("content", m.content)
-                    })
-                }
+    internal fun buildRunsRequestBody(
+        messages: List<AgentMessage>,
+        sessionId: String? = null,
+    ): String = buildJsonObject {
+        modelNameOrNull?.let { put("model", it) }
+        put("input", runsInput(messages))
+        sessionId?.takeIf { it.isNotBlank() }?.let { put("session_id", it) }
+        val history = runsHistory(messages)
+        if (history.isNotEmpty()) put("conversation_history", history)
+    }.toString()
+
+    internal fun messageArray(messages: List<AgentMessage>): JsonArray = buildJsonArray {
+        messages.forEach { m ->
+            add(buildJsonObject {
+                put("role", m.role)
+                put("content", m.content)
             })
-        }.toString()
+        }
+    }
 
     private fun runsInput(messages: List<AgentMessage>): String =
         messages.lastOrNull { it.role.equals("user", ignoreCase = true) }?.content
             ?: messages.lastOrNull()?.content
             ?: ""
+
+    /**
+     * Everything before the final user turn, in Hermes' `conversation_history`
+     * shape (`[{role, content}]`).
+     */
+    internal fun runsHistory(messages: List<AgentMessage>): JsonArray {
+        val lastUserIndex = messages.indexOfLast { it.role.equals("user", ignoreCase = true) }
+        val history = when {
+            lastUserIndex > 0 -> messages.subList(0, lastUserIndex)
+            lastUserIndex == 0 -> emptyList()
+            messages.size > 1 -> messages.dropLast(1)
+            else -> emptyList()
+        }
+        return messageArray(history)
+    }
 
     private fun sendViaChatCompletions(
         messages: List<AgentMessage>,
@@ -188,11 +245,12 @@ class HermesApiServerClient(
 
         val call = httpClient.newCall(req)
         currentCall = call
+        val cancelOnJob = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
         try {
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val errorText = resp.body?.string()?.let(::extractErrorMessage).orEmpty()
-                    emit(AgentEvent.Error(listOf("HTTP ${resp.code}", errorText.ifBlank { resp.message }).filter { it.isNotBlank() }.joinToString(": ")))
+                    emit(AgentEvent.Error(httpErrorMessage(resp.code, errorText.ifBlank { resp.message })))
                     return@flow
                 }
                 val source = resp.body?.source() ?: run {
@@ -202,7 +260,11 @@ class HermesApiServerClient(
                 if (!stream) {
                     val text = source.readUtf8()
                     val finalText = extractNonStreamingContent(text)
-                    emit(AgentEvent.Completed(finalText))
+                    if (finalText.isBlank()) {
+                        emit(AgentEvent.Error("Hermes returned an empty response"))
+                    } else {
+                        emit(AgentEvent.Completed(finalText))
+                    }
                     return@flow
                 }
                 val parser = SseParser()
@@ -221,6 +283,7 @@ class HermesApiServerClient(
         } catch (e: IOException) {
             if (call.isCanceled()) emit(AgentEvent.Error("Cancelled")) else emit(AgentEvent.Error(e.message ?: "I/O error", e))
         } finally {
+            cancelOnJob?.dispose()
             currentCall = null
         }
     }
@@ -230,24 +293,45 @@ class HermesApiServerClient(
         options: AgentSendOptions,
     ): Flow<AgentEvent> = flow {
         val selectedBaseUrl = resolveBaseUrl()
-        val createBody = buildRunsRequestBody(messages).toRequestBody(JSON_MEDIA)
+        val createBody = buildRunsRequestBody(messages, options.sessionId).toRequestBody(JSON_MEDIA)
 
         val createReq = authed(Request.Builder().url(HermesUrl.runsUrl(selectedBaseUrl)).post(createBody)).build()
         val createCall = httpClient.newCall(createReq)
         currentCall = createCall
+        val createCancelOnJob = currentCoroutineContext()[Job]?.invokeOnCompletion { createCall.cancel() }
+        var runsUnsupported = false
         val runId = try {
             createCall.execute().use { resp ->
+                if (resp.code == 404 || resp.code == 405) {
+                    // Runs API not present on this Hermes build.
+                    runsUnsupported = true
+                    return@use null
+                }
                 if (!resp.isSuccessful) {
-                    emit(AgentEvent.Error("Run create failed: HTTP ${resp.code}"))
-                    return@flow
+                    val errorText = resp.body?.string()?.let(::extractErrorMessage).orEmpty()
+                    emit(AgentEvent.Error("Run create failed: " + httpErrorMessage(resp.code, errorText)))
+                    return@use null
                 }
                 val text = resp.body?.string().orEmpty()
-                val obj = json.parseToJsonElement(text).jsonObject
-                obj["id"]?.jsonPrimitive?.content
-                    ?: obj["run_id"]?.jsonPrimitive?.content
-                    ?: run { emit(AgentEvent.Error("Run id missing")); return@flow }
+                val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                obj?.get("id")?.jsonPrimitive?.content
+                    ?: obj?.get("run_id")?.jsonPrimitive?.content
+                    ?: run {
+                        emit(AgentEvent.Error("Run id missing in Hermes response"))
+                        null
+                    }
             }
-        } finally { currentCall = null }
+        } finally {
+            createCancelOnJob?.dispose()
+            currentCall = null
+        }
+
+        if (runsUnsupported) {
+            // Fall back to the OpenAI-compatible endpoint on the same server.
+            sendViaChatCompletions(messages, options).collect { emit(it) }
+            return@flow
+        }
+        if (runId == null) return@flow
 
         currentRunId = runId
         emit(AgentEvent.Started(runId))
@@ -256,13 +340,18 @@ class HermesApiServerClient(
             .header("Accept", "text/event-stream").build()
         val eventsCall = httpClient.newCall(eventsReq)
         currentCall = eventsCall
+        val eventsCancelOnJob = currentCoroutineContext()[Job]?.invokeOnCompletion { eventsCall.cancel() }
         try {
             eventsCall.execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    emit(AgentEvent.Error("Run events HTTP ${resp.code}"))
+                    val errorText = resp.body?.string()?.let(::extractErrorMessage).orEmpty()
+                    emit(AgentEvent.Error("Run events failed: " + httpErrorMessage(resp.code, errorText)))
                     return@flow
                 }
-                val source = resp.body?.source() ?: return@flow
+                val source = resp.body?.source() ?: run {
+                    emit(AgentEvent.Error("Empty run event stream"))
+                    return@flow
+                }
                 val parser = SseParser()
                 val collected = StringBuilder()
                 while (!source.exhausted()) {
@@ -281,6 +370,7 @@ class HermesApiServerClient(
             if (eventsCall.isCanceled()) emit(AgentEvent.Error("Cancelled"))
             else emit(AgentEvent.Error(e.message ?: "I/O error", e))
         } finally {
+            eventsCancelOnJob?.dispose()
             currentCall = null
             currentRunId = null
         }
@@ -334,7 +424,7 @@ class HermesApiServerClient(
                     ?: obj["result_preview"]?.jsonPrimitive?.contentOrNullSafe()
                 AgentEvent.ToolProgress(tool, eventType.substringAfter('.'), detail)
             }
-            "reasoning.available", "reasoning.delta", "thinking.delta" -> null
+            "reasoning.available", "reasoning.delta", "thinking.delta", "message.interim" -> null
             "run.completed", "response.completed", "done" -> {
                 val finalText = obj["output"]?.jsonPrimitive?.contentOrNullSafe()
                     ?: obj["message"]?.jsonPrimitive?.contentOrNullSafe()
@@ -384,6 +474,22 @@ class HermesApiServerClient(
             ?: text
     }.getOrDefault(text).take(500)
 
+    private fun httpErrorMessage(code: Int, detail: String): String = when (code) {
+        401, 403 -> "Authentication failed (HTTP $code). Check the Hermes API key."
+        404 -> "Endpoint not found (HTTP 404). Check the server URL and port."
+        429 -> "Hermes is rate limiting requests (HTTP 429). Try again later."
+        in 500..599 -> "Hermes server error (HTTP $code). " + detail
+        else -> "HTTP $code" + detail.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+    }
+
+    private fun describeNetworkFailure(e: Exception): String = when (e) {
+        is java.net.UnknownHostException -> "Host not found. Check the server URL."
+        is java.net.ConnectException -> "Connection refused. Check the host, port and that the Hermes API server is running."
+        is java.net.SocketTimeoutException -> "Connection timed out. Check the URL, port and network (LAN/VPN)."
+        is javax.net.ssl.SSLException -> "TLS error. Check HTTPS configuration and certificate."
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
     private fun authed(builder: Request.Builder): Request.Builder {
         token?.let { builder.header("Authorization", "Bearer $it") }
         return builder
@@ -393,11 +499,12 @@ class HermesApiServerClient(
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val EMPTY_JSON_BODY = "{}".toRequestBody("application/json".toMediaType())
 
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.SECONDS) // streaming
-            .writeTimeout(20, TimeUnit.SECONDS)
-            .build()
+        fun defaultHttpClient(connectTimeoutSeconds: Int? = null): OkHttpClient =
+            OkHttpClient.Builder()
+                .connectTimeout((connectTimeoutSeconds ?: 20).coerceIn(3, 120).toLong(), TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS) // streaming
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .build()
     }
 }
 

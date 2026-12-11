@@ -25,6 +25,7 @@
     <string name="backend_inspect_agent_context">Inspect Agent Context</string>
     <string name="backend_inspecting_agent_context">Inspecting agent context...</string>
     <string name="backend_primary_url_label">Primary URL (e.g. http://host:8642)</string>
+    <string name="backend_connect_timeout">Connect timeout, seconds (3–120, empty = 20)</string>
     <string name="backend_additional_endpoints_desc">Additional endpoints are raced in parallel on every connect; the fastest reachable route wins.</string>
     <string name="backend_lan_url">LAN URL (optional)</string>
     <string name="backend_tailscale_url">Tailscale URL (optional)</string>

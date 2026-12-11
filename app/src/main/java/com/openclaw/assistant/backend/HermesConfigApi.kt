@@ -113,7 +113,9 @@ class HermesConfigApi(
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val text = response.body?.string()?.takeIf { it.isNotBlank() } ?: return null
-            return json.parseToJsonElement(text).jsonObject
+            // A non-JSON body (proxy error page, HTML login) must not crash the
+            // model picker; treat it as "no catalog".
+            return runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
         }
     }
 
@@ -130,7 +132,9 @@ class HermesConfigApi(
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val text = response.body?.string()?.takeIf { it.isNotBlank() } ?: return null
-            return json.parseToJsonElement(text).jsonObject
+            // A non-JSON body (proxy error page, HTML login) must not crash the
+            // model picker; treat it as "no catalog".
+            return runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
         }
     }
 

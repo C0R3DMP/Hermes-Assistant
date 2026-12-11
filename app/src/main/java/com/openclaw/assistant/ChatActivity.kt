@@ -180,6 +180,7 @@ class ChatActivity : ComponentActivity() {
                     },
                     onStopListening = { viewModel.stopListening() },
                     onStopSpeaking = { viewModel.stopSpeaking() },
+                    onCancelRequest = { viewModel.cancelActiveRequest() },
                     onInterruptAndListen = {
                         when {
                             !checkPermission() -> requestMicPermissionForListening()
@@ -328,7 +329,8 @@ fun ChatScreen(
     onAcceptGatewayTrust: () -> Unit = {},
     onDeclineGatewayTrust: () -> Unit = {},
     onAttachFiles: (List<PendingFileAttachment>) -> Unit = {},
-    onRemoveAttachment: (String) -> Unit = {}
+    onRemoveAttachment: (String) -> Unit = {},
+    onCancelRequest: () -> Unit = {}
 ) {
     var inputText by rememberSaveable { mutableStateOf(initialText) }
     val listState = rememberLazyListState()
@@ -449,6 +451,22 @@ fun ChatScreen(
             bottomBar = {
                 Column {
                     com.openclaw.assistant.ui.backend.ToolProgressStrip()
+                    if (uiState.isThinking) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        ) {
+                            TextButton(onClick = onCancelRequest) {
+                                Icon(
+                                    Icons.Default.Stop,
+                                    contentDescription = stringResource(R.string.stop_description),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.stop_description))
+                            }
+                        }
+                    }
                     if (uiState.partialText.isNotBlank()) {
                         Text(
                             text = uiState.partialText,
