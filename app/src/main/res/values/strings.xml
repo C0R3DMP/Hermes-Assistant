@@ -1,0 +1,1054 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WakeHermesClaw</string>
+    <string name="notification_channel_name">Wake Word Service</string>
+    <string name="notification_channel_description">Always-on voice detection service</string>
+    <string name="notification_title">WakeHermesClaw</string>
+    <string name="agent_voice_subtitle">Voice client for OpenClaw and Hermes Agent</string>
+    <string name="backends_title">Backends</string>
+    <string name="backends_empty">No backends configured yet</string>
+    <string name="backends_empty_desc">Tap Add backend to configure OpenClaw or Hermes Agent.</string>
+    <string name="add_backend">Add backend</string>
+    <string name="primary_backend">Primary</string>
+    <string name="test_connection">Test connection</string>
+    <string name="more_options">More options</string>
+    <string name="no_url">no URL</string>
+    <string name="backend_type_hermes_with_url">Hermes Agent - %1$s</string>
+    <string name="backend_type_openclaw_with_host">OpenClaw - %1$s:%2$s</string>
+    <string name="backend_type_openclaw_api_with_url">OpenClaw API - %1$s</string>
+    <string name="backend_type">Type</string>
+    <string name="backend_display_name">Display name</string>
+    <string name="backend_agent_context">Agent Context</string>
+    <string name="backend_agent_context_name">Profile / agent name (optional)</string>
+    <string name="backend_agent_context_detail">Model / personality note (optional)</string>
+    <string name="backend_preferred_route_label">Preferred route label (optional)</string>
+    <string name="backend_inspect_agent_context">Inspect Agent Context</string>
+    <string name="backend_inspecting_agent_context">Inspecting agent context...</string>
+    <string name="backend_primary_url_label">Primary URL (e.g. http://host:8642)</string>
+    <string name="backend_additional_endpoints_desc">Additional endpoints are raced in parallel on every connect; the fastest reachable route wins.</string>
+    <string name="backend_lan_url">LAN URL (optional)</string>
+    <string name="backend_tailscale_url">Tailscale URL (optional)</string>
+    <string name="backend_public_url">Public URL (optional)</string>
+    <string name="backend_loading_hermes_models">Loading Hermes models...</string>
+    <string name="backend_loading_models">Loading models...</string>
+    <string name="backend_applying_hermes_model">Applying model to Hermes...</string>
+    <string name="backend_applying_to_hermes">Applying to Hermes...</string>
+    <string name="backend_loaded_models">Loaded %1$d model(s)</string>
+    <string name="backend_loaded_models_provider"> · provider: %1$s</string>
+    <string name="backend_models_load_failed">Could not load models: %1$s</string>
+    <string name="backend_hermes_models_load_failed">Could not load Hermes models: %1$s</string>
+    <string name="backend_hermes_model_updated">Hermes model updated: %1$s</string>
+    <string name="backend_hermes_update_failed">Could not update Hermes: %1$s</string>
+    <string name="backend_hermes_model_update_failed">Could not update Hermes model: %1$s</string>
+    <string name="backend_load_models">Load Models</string>
+    <string name="backend_apply_to_hermes">Apply to Hermes</string>
+    <string name="backend_providers_value">Providers: %1$s</string>
+    <string name="backend_more_models">+%1$d more</string>
+    <string name="backend_openclaw_token">OpenClaw token</string>
+    <string name="backend_use_tls">Use TLS</string>
+    <string name="backend_openclaw_setup_hint">For pairing, QR-code setup, or discovery, use the OpenClaw setup screen on the Home tab. It handles certificate fingerprints and TLS trust prompts. Save this entry once host, port, and token are confirmed.</string>
+    <string name="backend_base_url">Base URL</string>
+    <string name="backend_mark_primary">Mark as Primary</string>
+    <string name="backend_hermes_model_title">Hermes Model</string>
+    <string name="backend_openclaw_model_title">OpenClaw Model</string>
+    <string name="backend_openclaw_api_model_title">OpenClaw API Model</string>
+    <string name="backend_hermes_model_help">Saved for chat and can also be applied to Hermes.</string>
+    <string name="backend_openclaw_model_help">Sent with gateway chat requests when supported.</string>
+    <string name="backend_openclaw_api_model_help">Sent as the OpenAI-compatible model field.</string>
+    <string name="reconnect">Reconnect</string>
+    <string name="failed_to_start_service">Failed to start service: %1$s</string>
+    <string name="failed_to_load_image">Failed to load image</string>
+    <string name="more_info_about">More info about %1$s</string>
+    <string name="mobile_bridge_title">Mobile Bridge</string>
+    <string name="bridge_enable">Enable Mobile Bridge</string>
+    <string name="bridge_token">Bridge token</string>
+    <string name="bridge_generate_token">Generate new token</string>
+    <string name="bridge_warning_lan">LAN bind exposes this device on the network. Use Tailscale or a trusted Wi-Fi.</string>
+    <string name="bridge_approval_required">WakeHermesClaw action approval</string>
+    <string name="accessibility_bridge_description">Lets WakeHermesClaw tap, swipe, type, and read on-screen content on behalf of a paired Hermes agent. Off by default. Every gesture requires an explicit, time-limited grant from you.</string>
+    <string name="av_bridge_connection_section">Connection</string>
+    <string name="av_bridge_port">Port</string>
+    <string name="av_bridge_lan_warning">LAN / VPN exposes this device to the network. Use it only on trusted Wi-Fi or Tailscale.</string>
+    <string name="av_bridge_security_section">Security</string>
+    <string name="av_bridge_token_not_generated">Not generated yet</string>
+    <string name="av_bridge_rotate_token">Rotate token</string>
+    <string name="av_bridge_capabilities_section">Capabilities</string>
+    <string name="av_bridge_capabilities_desc">These are separate from the Home screen toggles. Only checked groups are exposed through the local Bridge HTTP API.</string>
+    <string name="av_bridge_service_enabled">Service enabled</string>
+    <string name="av_bridge_enable_a11y_settings">Enable in Android Accessibility settings</string>
+    <string name="av_bridge_pairing_checks">Pairing and checks</string>
+    <string name="av_bridge_pairing_checks_desc">Use the pairing screen for Hermes Agent tools or another trusted client. OpenClaw inside this app uses its own device-control path and does not need this token.</string>
+    <string name="av_bridge_self_check">Self-check</string>
+    <string name="av_bridge_running_on_port">Running on port %1$d (%2$s)</string>
+    <string name="av_bridge_off_desc">Off. Enable only when a trusted agent needs device access.</string>
+    <string name="av_bridge_token_ready">Token ready</string>
+    <string name="av_bridge_no_token">No token</string>
+    <string name="av_bridge_api_active">Bridge API active</string>
+    <string name="av_bridge_api_stopped">Bridge API stopped</string>
+    <string name="av_pair_expires_in">Expires in %1$ds</string>
+    <string name="av_pair_desktop_command">On the desktop, run:\n  hermes-pair %1$s\n  (or POST {&quot;code&quot;:&quot;%1$s&quot;} to /pair on this bridge)</string>
+
+    <!-- WakeHermesClaw setup wizard -->
+    <string name="av_setup_title">Set up WakeHermesClaw</string>
+    <string name="av_setup_welcome_title">Welcome to WakeHermesClaw</string>
+    <string name="av_setup_welcome_body">A native Android voice client for Hermes Agent and OpenClaw. Run the pairing helper on your computer, answer whether to include Hermes Agent, OpenClaw, and Tailscale, then scan one QR in this app.</string>
+    <string name="av_setup_choose_title">Which backends will you use?</string>
+    <string name="av_setup_choose_hint">Tick at least one. You can add more later in Settings → Backends.</string>
+    <string name="av_setup_choose_recommended">Recommended: set up both now. You can switch Primary later.</string>
+    <string name="av_setup_get_started">Get started</string>
+    <string name="av_setup_next">Next</string>
+    <string name="av_setup_back">Back</string>
+    <string name="av_setup_finish">Finish</string>
+    <string name="av_setup_done_title">You\'re all set</string>
+    <string name="av_setup_done_empty">No backends configured yet. You can add one later from Settings → Backends.</string>
+
+    <!-- Backend cards -->
+    <string name="av_backend_hermes">Hermes Agent</string>
+    <string name="av_backend_openclaw">OpenClaw</string>
+    <string name="av_backend_hermes_subtitle">Hermes Agent API Server. The pairing helper detects Hermes Agent, reads config/env, and includes it in the shared QR.</string>
+    <string name="av_backend_openclaw_subtitle">OpenClaw. The same helper detects OpenClaw and adds its setup code to the shared QR.</string>
+    <string name="av_backend_open_openclaw_setup">Open OpenClaw setup</string>
+
+    <!-- Unified pairing card -->
+    <string name="av_pairing_card_title">One QR sets up WakeHermesClaw</string>
+    <string name="av_setup_scope_both">Hermes Agent and OpenClaw will be included in one QR.</string>
+    <string name="av_setup_scope_hermes">Only Hermes Agent will be included in the QR.</string>
+    <string name="av_setup_scope_openclaw">Only OpenClaw will be included in the QR.</string>
+    <string name="av_pairing_card_step1">1. On the computer running Hermes Agent or OpenClaw, install the WakeHermesClaw pairing helper:</string>
+    <string name="av_pairing_card_step2">2. Run the helper. It reads local Hermes Agent/OpenClaw settings, detects Tailscale, and uses a temporary public tunnel when the phone is not on the same LAN/VPN:</string>
+    <string name="av_pairing_card_step3">3. Scan that QR inside WakeHermesClaw. Included backends are saved together.</string>
+    <string name="av_pairing_card_note">The public tunnel is temporary and useful for setup from cellular networks. For daily use, prefer Tailscale/VPN or a trusted LAN.</string>
+    <string name="av_pairing_scan_qr">Scan pairing QR</string>
+    <string name="av_setup_copy_command">Copy command</string>
+    <string name="av_setup_command_copied">Command copied</string>
+
+    <!-- Hermes QR card -->
+    <string name="av_hermes_card_title">WakeHermesClaw · one QR setup</string>
+    <string name="av_hermes_card_step1">1. On the machine running Hermes Agent/OpenClaw, install the WakeHermesClaw pairing helper:</string>
+    <string name="av_hermes_card_step2">2. Run the helper. It reads local Hermes Agent/OpenClaw settings, detects Tailscale, and prints one QR:</string>
+    <string name="av_hermes_card_step3">3. Scan that QR in WakeHermesClaw. Hermes Agent and OpenClaw settings are applied together when both are included.</string>
+    <string name="av_hermes_card_note">For use away from home, answer yes to the Tailscale/VPN prompt so the QR includes LAN + Tailscale endpoint candidates.</string>
+    <string name="av_hermes_use_runs_api">Use Runs API</string>
+    <string name="av_hermes_stream_responses">Stream responses</string>
+
+    <!-- OpenClaw card -->
+    <string name="av_openclaw_card_title">OpenClaw · pair with QR</string>
+    <string name="av_openclaw_card_step1">1. On your OpenClaw server, print a setup QR:</string>
+    <string name="av_openclaw_card_step2">2. Scan it in WakeHermesClaw. OpenClaw handles pairing, TLS trust, and agent discovery.</string>
+
+    <!-- Backend list -->
+    <string name="av_backends_test">Test connection</string>
+    <string name="av_backends_edit">Edit</string>
+    <string name="av_backends_set_primary">Set primary</string>
+    <string name="av_backends_delete">Delete</string>
+    <string name="av_backends_manage">Manage backends</string>
+
+    <!-- Mobile Bridge settings -->
+    <string name="av_bridge_active_grants">Active grants</string>
+    <string name="av_bridge_no_grants">None</string>
+    <string name="av_bridge_revoke">Revoke</string>
+    <string name="av_bridge_revoke_all">Revoke all grants</string>
+    <string name="av_bridge_open_pairing">Open pairing screen</string>
+    <string name="av_bridge_pair_remote">Pair a remote</string>
+    <string name="av_bridge_a11y_section">Accessibility Bridge</string>
+    <string name="av_bridge_a11y_on">Service is enabled</string>
+    <string name="av_bridge_a11y_off">Off — enable in Settings → Accessibility</string>
+    <string name="av_bridge_open_a11y_settings">Open Accessibility settings</string>
+    <string name="av_bridge_rotate">Rotate</string>
+    <string name="av_bridge_copy">Copy</string>
+    <string name="av_bridge_reveal">Reveal</string>
+    <string name="av_bridge_hide">Hide</string>
+    <string name="av_bridge_bind_mode">Bind mode</string>
+    <string name="av_bridge_bind_local">Local only</string>
+    <string name="av_bridge_bind_lan">LAN / VPN</string>
+    <string name="av_bridge_approval_mode">Approval mode</string>
+    <string name="av_bridge_approval_always">Always confirm</string>
+    <string name="av_bridge_approval_med_high">Confirm medium/high</string>
+    <string name="av_bridge_approval_trusted">Trusted (no prompts)</string>
+    <string name="av_bridge_allowlist">Capability allowlist</string>
+    <string name="av_bridge_run_self_check">Run self-check</string>
+    <string name="av_bridge_play_warning">This build is configured for Play distribution: Accessibility Bridge and SMS are hidden.</string>
+    <string name="av_bridge_activity_title">Bridge activity</string>
+    <string name="av_bridge_activity_desc">Recent local capability calls. Arguments, screen text, screenshots, and tokens are not stored.</string>
+    <string name="av_bridge_activity_empty">No bridge activity yet.</string>
+    <string name="av_bridge_activity_clear">Clear activity</string>
+
+    <!-- Self-check -->
+    <string name="av_selfcheck_title">Self-check</string>
+    <string name="av_selfcheck_intro">Health snapshot of WakeHermesClaw. Tap Re-run after fixing anything below.</string>
+    <string name="av_selfcheck_rerun">Re-run</string>
+    <string name="av_selfcheck_backends_configured">Backends configured</string>
+    <string name="av_selfcheck_backends_none">None. Add one in Backends.</string>
+    <string name="av_selfcheck_primary_reachable">Primary reachable</string>
+    <string name="av_selfcheck_not_set">Not set</string>
+    <string name="av_selfcheck_mobile_bridge_enabled">Mobile Bridge enabled</string>
+    <string name="av_selfcheck_bridge_token_present">Bridge token present</string>
+    <string name="av_selfcheck_notification_access">Notification access</string>
+    <string name="av_selfcheck_accessibility_bridge">Accessibility Bridge</string>
+    <string name="av_selfcheck_build_distribution">Build distribution</string>
+    <string name="av_selfcheck_on_port">On (port %1$d)</string>
+    <string name="av_selfcheck_off">Off</string>
+    <string name="av_selfcheck_stored_encrypted">Stored encrypted</string>
+    <string name="av_selfcheck_generate_bridge_settings">Generate from Mobile Bridge settings</string>
+    <string name="av_selfcheck_granted">Granted</string>
+    <string name="av_selfcheck_open_notification_settings">Open Settings > Notifications > Special access</string>
+    <string name="av_selfcheck_service_running">Service running</string>
+    <string name="av_selfcheck_open_accessibility_settings">Off. Open Settings > Accessibility</string>
+    <string name="av_selfcheck_sideload_distribution">Sideload (all capabilities available)</string>
+    <string name="av_selfcheck_play_distribution">Play (Accessibility / SMS hidden)</string>
+
+    <!-- Pairing -->
+    <string name="av_pair_title">Pair a remote</string>
+    <string name="av_pair_intro">Use this screen to grant a desktop Hermes CLI, another phone, or a paired laptop access to this device\'s Mobile Bridge.</string>
+    <string name="av_pair_generate">Generate pairing code</string>
+    <string name="av_pair_code_label">6-character code</string>
+    <string name="av_pair_or_scan">Or scan / paste:</string>
+    <string name="av_pair_copy_url">Copy URL</string>
+    <string name="av_pair_copy_code">Copy code</string>
+    <string name="av_pair_cancel">Cancel</string>
+
+    <!-- Approval -->
+    <string name="av_approval_intro">An external agent is requesting permission to run:</string>
+    <string name="av_approval_args">Arguments:</string>
+    <string name="av_approval_destructive_warning">This action looks DESTRUCTIVE. Every invocation prompts — grants are not honoured.</string>
+    <string name="av_approval_deny">Deny</string>
+    <string name="av_approval_once">Approve once</string>
+    <string name="av_approval_10min">Approve · 10 min</string>
+    <string name="av_approval_1hr">Approve · 1 hour</string>
+    <string name="av_approval_always">Always (until revoked)</string>
+
+    <!-- Home -->
+    <string name="av_home_primary_backend">Primary backend</string>
+    <string name="av_home_primary_none">No Primary configured</string>
+    <string name="av_home_also_configured">Also configured:</string>
+    <string name="av_home_test_short">Test</string>
+    <string name="av_home_switch_primary">Switch primary</string>
+    <string name="av_backend_kind_hermes">Hermes Agent</string>
+    <string name="av_backend_kind_gateway">OpenClaw</string>
+    <string name="av_backend_kind_http">OpenClaw API</string>
+    <string name="av_connection_testing">Testing…</string>
+    <string name="av_chat_no_backend">No backend</string>
+    <string name="av_chat_primary_target">Primary: %1$s</string>
+    <string name="chat_settings_title">Chat settings</string>
+    <string name="chat_settings_backend">Backend</string>
+    <string name="chat_settings_primary_backend">Use primary backend</string>
+    <string name="chat_settings_openclaw_agent">OpenClaw agent</string>
+    <string name="chat_settings_hermes_model">Hermes Agent model</string>
+    <string name="chat_settings_hermes_model_help">Usually keep default. Change it only for a specific Hermes Agent profile or model.</string>
+
+    <!-- Pairing import -->
+    <string name="av_import_title">Add WakeHermesClaw backends</string>
+    <string name="av_import_missing">This pairing QR is missing required information.</string>
+    <string name="av_import_close">Close</string>
+    <string name="av_import_review">Review the settings found in the QR before saving them.</string>
+    <string name="av_import_add_open">Add and open WakeHermesClaw</string>
+    <string name="av_import_no_hermes">No Hermes Agent backend in this QR.</string>
+    <string name="av_import_test_hermes">Test Hermes Agent connection</string>
+    <string name="av_import_test_openclaw">Test OpenClaw connection</string>
+    <string name="av_import_test_all">Test connections</string>
+    <string name="av_import_cancel">Cancel</string>
+    <string name="av_import_primary_url">Primary URL</string>
+    <string name="av_import_fallback_urls">Fallback URLs</string>
+    <string name="av_import_api_key">API key</string>
+    <string name="av_import_not_included">Not included</string>
+    <string name="av_import_model">Hermes Agent target</string>
+    <string name="av_import_model_help">Usually keep default. Change it only when you intentionally target a Hermes Agent profile or model.</string>
+    <string name="av_import_mode">Mode</string>
+    <string name="av_import_mode_runs">Runs API</string>
+    <string name="av_import_mode_chat">Chat completions</string>
+    <string name="av_import_gateway_url">OpenClaw URL</string>
+    <string name="av_import_auth">Auth</string>
+    <string name="av_import_auth_password_pairing">Password and pairing token included</string>
+    <string name="av_import_auth_bootstrap">Bootstrap token included</string>
+    <string name="av_import_auth_token">Token included</string>
+    <string name="av_import_auth_password">Password included</string>
+    <string name="av_import_auth_none">No auth included</string>
+    <string name="av_import_openclaw_invalid">The OpenClaw setup code in this QR is invalid.</string>
+    <string name="notification_content">Say \"%s\" to activate</string>
+    <string name="default_session_title_format">Voice Session %s</string>
+    <string name="chat_session_title_format">Chat %s</string>
+    <string name="error_config_required">Please configure connection in Settings</string>
+    <string name="config_required">Configuration required</string>
+    <string name="error_gateway_not_connected">OpenClaw is not connected. Please check your connection settings.</string>
+    <string name="state_listening">Listening...</string>
+    <string name="state_processing">Processing...</string>
+    <string name="state_thinking">Thinking...</string>
+    <string name="state_speaking">Speaking...</string>
+    <string name="state_error">Error</string>
+    <string name="state_ready">Ready</string>
+    <string name="action_try_again">Try again</string>
+    <string name="error_speech_audio">Audio error</string>
+    <string name="error_speech_client">Client error</string>
+    <string name="error_speech_permissions">Insufficient permissions</string>
+    <string name="error_speech_network">Network error</string>
+    <string name="error_speech_timeout">Network timeout</string>
+    <string name="error_speech_no_match">No match found</string>
+    <string name="error_speech_busy">Recognition service busy - retrying</string>
+    <string name="error_speech_server">Server error</string>
+    <string name="error_speech_input_timeout">No speech input</string>
+    <string name="error_speech_unknown">Unknown error (%d)</string>
+    <string name="error_no_response">No response</string>
+    <string name="error_network">Network error</string>
+    <string name="error_speech_general">Speech error</string>
+    <string name="error_no_recognition_result">No recognition result</string>
+    <string name="error_start_failed">Start error: %s</string>
+    <string name="notification_text">Say \"%s\" to activate</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_category_backend">Backend</string>
+    <string name="settings_category_chat">Chat</string>
+    <string name="settings_category_connections">Connections</string>
+    <string name="settings_category_connections_desc">Switch or manage server connections</string>
+    <string name="settings_category_chat_desc">Reasoning, tool display, endpoints, message length</string>
+    <string name="settings_category_voice_mode">Voice mode</string>
+    <string name="settings_category_voice_desc">Interaction mode, silence threshold, providers</string>
+    <string name="settings_category_mobile_bridge">Mobile Bridge</string>
+    <string name="settings_category_mobile_bridge_desc">Pairing, bridge security, capability allowlist</string>
+    <string name="settings_category_diagnostics_desc">Agent health, stream timing, and tool progress</string>
+    <string name="settings_category_agent_diagnostics">Agent diagnostics</string>
+    <string name="settings_category_agent_diagnostics_desc">Local-only status counters</string>
+    <string name="settings_category_wake_word_desc">Activation phrase, sensitivity, media button</string>
+    <string name="settings_category_language_desc">Display language and speech recognition language</string>
+    <string name="settings_category_support_desc">Issue reports, update checks, version, support links</string>
+    <string name="settings_category_credits_desc">Licenses, attribution, and project support</string>
+    <string name="webhook_url_label">Server URL</string>
+    <string name="webhook_url_hint">https://your-server</string>
+    <string name="auth_token_label">Auth Token (optional)</string>
+    <string name="auth_token_hint">Optional</string>
+    <string name="session_id_label">Session ID</string>
+    <string name="user_id_label">User ID</string>
+    <string name="save_button">Save</string>
+    <string name="test_connection_button">Test Connection</string>
+    <string name="hotword_enabled_label">Enable Wake Word Detection</string>
+
+    <string name="back_button">Back</string>
+    <string name="mic_permission_required">Microphone permission required</string>
+    <string name="processing">Processing…</string>
+    <string name="error_label">Error</string>
+    <string name="try_again_button">Try again</string>
+    <string name="ask_hint">Ask WakeHermesClaw…</string>
+    <string name="send_description">Send</string>
+    <string name="stop_description">Stop</string>
+    <string name="start_listening_description">Start listening</string>
+    <string name="interrupt_description">Interrupt and listen</string>
+    <string name="listening">Listening…</string>
+    <string name="thinking">Thinking…</string>
+    <string name="speaking">Speaking…</string>
+    <string name="preparing_speech">読み込み中…</string>
+    <string name="ready">Ready</string>
+    <string name="error_no_webhook">Please configure OpenClaw connection</string>
+
+    <string name="error_speech">Speech recognition error</string>
+    
+    <!-- Main Screen -->
+    <string name="activation_methods">Activation Methods</string>
+    <string name="home_button">Home Button</string>
+    <string name="active">Active</string>
+    <string name="not_set">Not Set</string>
+    <string name="hotword_title">Wake Word: %s</string>
+    <string name="hotword_listening">Listening…</string>
+    <string name="hotword_tap_to_enable">Tap to enable</string>
+    <string name="disabled">Disabled</string>
+    <string name="open_chat">Open Chat</string>
+    <string name="setup_required">Setup Required</string>
+    <string name="connected_to_openclaw">Connected to OpenClaw</string>
+    <string name="permissions_required">Permissions required</string>
+    <string name="could_not_open_settings">Could not open settings</string>
+    <string name="hotword_started">Wake Word detection started</string>
+    <string name="hotword_stopped">Wake Word detection stopped</string>
+    <string name="wakeword_requires_connection_error">Please configure an OpenClaw connection in Settings before enabling Wake Word.</string>
+    <string name="saved">Saved</string>
+    
+    <!-- How to Use -->
+    <string name="how_to_use">How to Use</string>
+    <string name="got_it">Got it</string>
+    <string name="step_1">Long press Home or say \"%s\"</string>
+    <string name="step_2">Ask your question or request</string>
+    <string name="step_3">OpenClaw reads the response aloud</string>
+    <string name="step_4">Continue conversation (session maintained)</string>
+    
+    <!-- Troubleshooting -->
+    <string name="assist_gesture_not_working">Assist Gesture Not Working?</string>
+    <string name="troubleshooting_intro">Even if set as default, some system features might override the long-press gesture.</string>
+    <string name="circle_to_search_title">Circle to Search (Overrides Long-Press)</string>
+    <string name="circle_to_search_desc">If holding the home button triggers a search screen:\n• Pixel: Settings → System → Navigation mode → Tap Gear icon → Turn off Circle to Search.\n• Samsung: Settings → Display → Navigation bar → Turn off Circle to Search.</string>
+    <string name="gesture_navigation_title">Gesture Navigation (Corner Swipe)</string>
+    <string name="gesture_navigation_desc">If you don\'t have a home button (swipe navigation), swipe up diagonally from either the bottom-left or bottom-right corner to launch the assistant.</string>
+    <string name="google_app_setting_title">Google App Setting</string>
+    <string name="google_app_setting_desc">Open Google App → Tap Profile → Settings → Google Assistant → General → Turn off \'Google Assistant\' if it still interferes.</string>
+    <string name="refresh_binding_title">Refresh Binding</string>
+    <string name="refresh_binding_desc">If status is \'Active\' but it still won\'t work, try changing \'Digital assistant app\' to \'None\' and then back to \'WakeHermesClaw\'.</string>
+    <string name="debug_force_start">Debug: Force Start Session</string>
+    
+    <!-- Settings Screen -->
+    <string name="connection">Connection</string>
+    <string name="voice">Voice</string>
+    <string name="wake_word">Wake Word</string>
+    <string name="voice_output">Voice Output</string>
+    <string name="voice_speed">Voice Speed</string>
+    <string name="voice_speed_range">Range: %1$s - %2$s</string>
+    <string name="tts_engine_label">TTS Engine</string>
+    <string name="tts_engine_auto">Auto (Default)</string>
+    <string name="tts_provider_label">TTS Provider</string>
+    <string name="tts_provider_local">Local TTS</string>
+    <string name="tts_provider_elevenlabs">ElevenLabs</string>
+    <string name="tts_provider_openai">OpenAI TTS</string>
+    <string name="tts_provider_voicevox">VOICEVOX</string>
+    <string name="tts_provider_rig_qwen">Rig Qwen TTS</string>
+    <string name="elevenlabs_api_key_label">ElevenLabs API Key</string>
+    <string name="elevenlabs_voice_id_label">Voice ID</string>
+    <string name="elevenlabs_model_label">Model</string>
+    <string name="elevenlabs_custom_voice_help">ElevenLabsダッシュボードで作成した音声のIDも使用できます</string>
+    <string name="openai_api_key_label">OpenAI API Key</string>
+    <string name="openai_voice_label">Voice</string>
+    <string name="openai_model_label">Model</string>
+    <string name="voicevox_style_label">Character / Style</string>
+    <string name="rig_qwen_url_label">Server URL</string>
+    <string name="rig_qwen_speaker_label">Speaker</string>
+    <string name="rig_qwen_add_custom_voice">Add Custom Voice</string>
+    <string name="rig_qwen_voice_name_label">Voice name</string>
+    <string name="rig_qwen_voice_prompt_label">Voice description (prompt)</string>
+    <string name="rig_qwen_ref_text_label">Reference line (optional)</string>
+    <string name="add">Add</string>
+    <string name="voicevox_terms_notice">VOICEVOX利用規約に同意</string>
+    <string name="get_api_key">API Keyはこちらから取得</string>
+    <string name="preset_voice">プリセット音声</string>
+    <string name="custom_voice">カスタムID</string>
+    <string name="select_voice">音声を選択</string>
+    <string name="custom_voice_id">Voice ID（カスタム）</string>
+    <string name="select_character">キャラクター・スタイル</string>
+    <string name="character_style">キャラクター・スタイル</string>
+    <string name="voicevox_downloaded">音声データの準備が完了しています</string>
+    <string name="voicevox_downloading">音声データをダウンロード中</string>
+    <string name="voicevox_download_required">音声データのダウンロードが必要です</string>
+    <string name="voicevox_selected_character">選択中: %1$s (%2$s)</string>
+    <string name="voicevox_terms_title">VOICEVOX利用規約</string>
+    <string name="voicevox_terms_description">VOICEVOXを使用するには、利用規約への同意が必要です。音声データはオープンソースのライブラリを使用して生成されます。</string>
+    <string name="voicevox_view_terms">利用規約を詳しく見る</string>
+    <string name="voicevox_accept_terms">利用規約に同意します</string>
+    <string name="voicevox_terms_dialog_title">VOICEVOX利用規約</string>
+    <string name="voicevox_terms_full">VOICEVOXの音声データを利用する場合、以下の規約に同意する必要があります：
+
+1. 音声データは個人利用・商用利用ともに可能です。
+2. 音声ライブラリの権利は各キャラクターの権利者に帰属します。
+3. 音声データの再配布は禁止されています。
+4. 違法な目的での使用は禁止されています。
+
+詳細はVOICEVOX公式サイトでご確認ください。</string>
+    <string name="voicevox_downloaded_files">ダウンロード済み音声データ</string>
+    <string name="voicevox_delete_confirm_title">選択中の音声を削除しますか？</string>
+    <string name="voicevox_delete_confirm_message">「%s」は現在選択中の音声です。削除してもよろしいですか？</string>
+    <string name="voicevox_download">音声データをダウンロード</string>
+    <string name="voicevox_redownload">音声データを再ダウンロード</string>
+    <string name="voicevox_setup_title">VOICEVOXセットアップ</string>
+    <string name="voicevox_setup_description">音声データをダウンロードして、VOICEVOX TTSを使用できるようにします。</string>
+    <string name="voicevox_setup_steps">・OpenJTalk辞書のコピー\n・VVMモデルのダウンロード</string>
+    <string name="voicevox_step_dictionary">OpenJTalk辞書</string>
+    <string name="voicevox_step_model">VVMモデル</string>
+    <string name="voicevox_setup_complete">セットアップが完了しました！</string>
+    <string name="voicevox_start_download">ダウンロード開始</string>
+    <string name="done">完了</string>
+    <string name="start_setup">セットアップ開始</string>
+    <string name="read_ai_responses">Read AI responses aloud</string>
+    <string name="continuous_conversation">Continuous Conversation</string>
+    <string name="auto_start_mic">Auto-start mic after AI speaks</string>
+    <string name="resume_latest_session">Resume Latest Session</string>
+    <string name="resume_latest_session_desc">Continue previous conversation on activation</string>
+    <string name="speech_silence_timeout">Silence Timeout</string>
+    <string name="speech_silence_timeout_desc">Wait time after speech pause</string>
+    <string name="speech_language_label">Speech Language</string>
+    <string name="speech_language_desc">Language for voice recognition and responses</string>
+    <string name="display_language_label">Display Language</string>
+    <string name="display_language_desc">Language used for app screens</string>
+    <string name="display_language_system_default">System Default</string>
+    <string name="conversation_section">Conversation</string>
+    <string name="speech_language_system_default">System Default</string>
+    <string name="speech_language_loading">Loading languages…</string>
+    <string name="thinking_sound">Thinking Sound</string>
+    <string name="thinking_sound_desc">Play sound while AI is thinking</string>
+
+    <!-- Filler Phrases & Barge-in -->
+    <string name="filler_phrases">Filler Phrases</string>
+    <string name="filler_phrases_desc">Play brief acknowledgements while AI is thinking</string>
+    <string name="tts_barge_in">Voice Interruption</string>
+    <string name="tts_barge_in_desc">Say wake word during speech to interrupt and speak</string>
+
+    <!-- Filler phrase content (spoken by TTS) -->
+    <string name="filler_ok">OK</string>
+    <string name="wait_phrase_let_me_think">Let me think…</string>
+    <string name="wait_phrase_one_moment">One moment…</string>
+    <string name="wait_phrase_checking">Let me check…</string>
+
+    <string name="activation_phrase">Activation Phrase</string>
+    <string name="custom_wake_word">Custom Wake Word</string>
+    <string name="custom_wake_word_hint">e.g., hey buddy</string>
+    <string name="custom_wake_word_help">Enter 2-3 English words, lowercase</string>
+    <string name="wake_word_dual_desc">Wake Word can route directly to OpenClaw or Hermes Agent. Manual starts use the voice session connection below.</string>
+    <string name="wake_word_phrase_label">Wake Word</string>
+    <string name="wake_word_hermes_agent">Hermes Agent</string>
+    <string name="wake_word_sound">Startup sound</string>
+    <string name="wake_word_sound_none">None</string>
+    <string name="wake_word_sound_standard">Standard</string>
+    <string name="wake_word_sound_high">High</string>
+    <string name="wake_word_sound_low">Low</string>
+    <string name="testing">Testing…</string>
+    <string name="connected">Connected!</string>
+    <string name="failed">Failed: %s</string>
+    <string name="error">Error: %s</string>
+    
+    <!-- Wake Word Presets -->
+    <string name="wake_word_openclaw">OpenClaw</string>
+    <string name="wake_word_hey_assistant">Hey Assistant</string>
+    <string name="wake_word_jarvis">Jarvis</string>
+    <string name="wake_word_computer">Computer</string>
+    <string name="wake_word_custom">Custom…</string>
+    <string name="wake_word_sensitivity">Detection Sensitivity</string>
+    <string name="wake_word_sensitivity_desc">Higher values require more confidence to trigger. Reduce if the wake word isn\'t detected; increase if it fires too easily.</string>
+    
+
+    <!-- Permission handling -->
+    <string name="mic_permission_rationale_title">Microphone Permission Required</string>
+    <string name="mic_permission_rationale_message">Wake word detection needs microphone access to listen for your voice command. Without this permission, wake word detection cannot work.\n\nPlease grant microphone permission on the next screen.</string>
+    <string name="mic_permission_denied_title">Microphone Permission Denied</string>
+    <string name="mic_permission_denied_message">Microphone permission was denied. Wake word detection requires microphone access to work.\n\nTo enable it:\n1. Tap \"Open Settings\" below\n2. Tap \"Permissions\"\n3. Enable \"Microphone\"\n4. Return to the app and try again</string>
+    <string name="mic_permission_denied_permanently">Microphone permission has been permanently denied. Please enable it in app settings to use wake word detection.</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="grant_permission">Grant Permission</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="retry">Retry</string>
+
+    <!-- Agent -->
+    <string name="default_agent_label">Default Agent</string>
+    <string name="default_agent_hint">main</string>
+    <string name="agent_selector">Agent</string>
+    <string name="agent_default">Default</string>
+
+    <!-- Session Foreground Service -->
+    <string name="notification_session_channel_name">Voice Session</string>
+    <string name="notification_session_title">Conversation in progress</string>
+    <string name="notification_session_content">Voice session is active</string>
+
+    <!-- Chat UI -->
+    <string name="conversations_title">Conversations</string>
+    <string name="new_chat">New Chat</string>
+    <string name="delete">Delete</string>
+    <string name="menu">Menu</string>
+    <string name="back">Back</string>
+    <string name="select_chat_type">Choose backend</string>
+    <string name="select_chat_backend_desc">Choose where this chat should be sent.</string>
+    <string name="chat_type_openclaw">OpenClaw</string>
+    <string name="chat_type_hermes">Hermes Agent</string>
+    <string name="chat_type_gateway">OpenClaw</string>
+    <string name="chat_type_http">OpenClaw</string>
+
+    <!-- Session List -->
+    <string name="chat_sessions_dialog_title">Sessions</string>
+    <string name="chat_sessions_dialog_no_sessions">No sessions</string>
+    <string name="chat_sessions_dialog_current">Current</string>
+    <string name="no_sessions">No conversations yet. Tap + to start a new one.</string>
+    <string name="session_name_label">Name</string>
+    <string name="session_name_hint">e.g. Work, Travel, Study</string>
+    <string name="create">Create</string>
+    <string name="delete_session_title">Delete conversation?</string>
+    <string name="delete_session_message">"%s" will be permanently deleted.</string>
+    <string name="rename_session">Rename</string>
+    <string name="rename_session_title">Rename conversation</string>
+    <string name="rename_session_hint">Conversation name</string>
+    <string name="save">Save</string>
+
+    <!-- Operator Offline Warning -->
+    <string name="operator_offline_title">Operator Offline / Permission Needed</string>
+    <string name="operator_offline_message">Your device is connected, but the AI lacks permission to operate it.\n\nPlease run the following command on your server to grant operator access:</string>
+    <string name="operator_offline_command">openclaw devices approve --latest %s</string>
+    <string name="operator_offline_copy">Copy Command</string>
+    <string name="operator_offline_copied">Command copied to clipboard</string>
+    <string name="operator_offline_action">Run on server</string>
+
+    <!-- Permission Errors -->
+    <string name="permission_error_title">Agent Selection Unavailable</string>
+    <string name="permission_error_desc">Agent list cannot be loaded without \'operator.read\' scope.</string>
+    <string name="permission_error_action">Tap to see details</string>
+    <string name="action_copy_error">Copy Error</string>
+    <string name="error_copied">Error copied to clipboard</string>
+    <string name="action_open_settings">Open Settings</string>
+
+    <!-- Hotword permission notification -->
+    <string name="notification_mic_permission_title">Microphone permission required</string>
+    <string name="notification_mic_permission_content">Tap to grant permission for wake word detection</string>
+
+    <!-- Hotword mic unavailable notification -->
+    <string name="notification_mic_unavailable_title">Microphone unavailable</string>
+    <string name="notification_mic_unavailable_content">Another app may be using the microphone, or check your device settings</string>
+
+    <!-- Permission status card -->
+    <string name="permissions_missing_title">Permissions Required</string>
+    <string name="permission_record_audio">Microphone</string>
+    <string name="permission_record_audio_desc">Required for voice input and wake word detection</string>
+    <string name="permission_post_notifications">Notifications</string>
+    <string name="permission_post_notifications_desc">Required to show hotword service status</string>
+    <string name="permission_grant">Grant</string>
+    <string name="permission_status_granted">Granted</string>
+    <string name="permission_status_denied">Denied</string>
+    <string name="permission_camera">Camera</string>
+    <string name="permission_location_fine">Precise Location</string>
+    <string name="permission_location_coarse">Coarse Location</string>
+    <string name="permission_notifications">Notifications</string>
+
+    <!-- Fix Request -->
+    <string name="fix_request_label">To fix, ask your AI:</string>
+    <string name="fix_request_message">Please grant \'operator.read\' scope to my current API token.</string>
+    <string name="action_ask_ai">Ask AI to Fix</string>
+
+    <!-- Pairing -->
+    <string name="pairing_required_title">Device Pairing Required</string>
+    <string name="pairing_required_desc">This device is not yet approved by the server. WakeHermesClaw will try to approve it through the host command endpoint in the setup link; if that is not available, run the command on the host.</string>
+    <string name="pairing_requested_scopes">Requested OpenClaw scopes: operator.read, operator.write, operator.admin, operator.pairing, operator.talk.secrets, operator.approvals.</string>
+    <string name="pairing_copy_command">Copy Command</string>
+    <string name="pairing_command_copied">Command copied to clipboard</string>
+    <string name="pairing_device_id">Device ID: %s</string>
+    <string name="approve_command_format">openclaw devices approve --latest %s</string>
+    <string name="reject_command_format">openclaw devices reject $(openclaw devices list --json | jq -r \'.pending[] | select(.deviceId == \"%s\") | .requestId\')</string>
+    <string name="pairing_approve_command">Approve Command (Copy)</string>
+    <string name="pairing_reject_command">Reject Command (Copy)</string>
+    <string name="pairing_approve_terminal">Approve</string>
+    <string name="pairing_gateway_running">Approving through OpenClaw...</string>
+    <string name="pairing_gateway_auto_running">Approving through OpenClaw automatically...</string>
+    <string name="pairing_gateway_approve_sent">Pairing approved. Refreshing connection...</string>
+    <string name="pairing_gateway_failed">OpenClaw approval failed.</string>
+    <string name="pairing_host_command_required">Run this on the OpenClaw host: %1$s</string>
+    <string name="pairing_terminal_running">Running approval command in Terminal...</string>
+    <string name="pairing_terminal_auto_running">Terminal is connected. Running approval command automatically...</string>
+    <string name="pairing_terminal_approve_sent">Approval command sent. Refreshing connection...</string>
+    <string name="pairing_terminal_failed_copied">Terminal execution failed. The command was copied instead.</string>
+    <string name="pairing_terminal_auto_failed">Automatic Terminal approval failed. You can run it again or copy the command.</string>
+    <string name="pairing_refresh_status">Refresh Status</string>
+    <string name="pairing_guide_title">How to approve this device:</string>
+    <string name="pairing_guide_step_1">1. Access your OpenClaw server terminal.</string>
+    <string name="pairing_guide_step_2">2. Paste and run the Approve command.</string>
+    <string name="pairing_guide_step_3">3. Once the server says \"Device approved\", tap Refresh Status below.</string>
+    <string name="pairing_troubleshooting_title">Troubleshooting</string>
+    <string name="pairing_troubleshooting_desc">• Ensure the Server URL in Settings is correct.\n• If the command fails, check if the openclaw CLI is installed.\n• You can also manually approve using: openclaw devices approve --latest</string>
+
+    <!-- Support Section -->
+    <string name="language_section">Language</string>
+    <string name="support_section">Support</string>
+    <string name="report_issue">Report Issue</string>
+    <string name="report_issue_desc">Found a bug or have a feature request? Let us know on GitHub.</string>
+
+    <!-- Device Node & Capabilities -->
+    <string name="permissions_for_openclaw_title">Permissions for OpenClaw</string>
+    <string name="capabilities_title">Capabilities</string>
+    <string name="none">None</string>
+    <string name="capability_camera">Camera</string>
+    <string name="capability_talk">Talk</string>
+    <string name="capability_location">Location</string>
+    <string name="capability_motion">Motion</string>
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_empty">No agent diagnostics yet. Send a message or run a connection test to populate this panel.</string>
+    <string name="diagnostics_recent_tool_progress">Recent tool progress</string>
+    <string name="diagnostics_no_tool_progress">No recent tool progress.</string>
+    <string name="diagnostics_clear">Clear diagnostics</string>
+    <string name="setup_required_hint">Please configure connection in Settings</string>
+
+    <!-- Gateway Settings -->
+    <string name="settings_gateway_title">OpenClaw Connection</string>
+    <string name="disconnected">Disconnected</string>
+    <string name="offline">Offline</string>
+    <string name="gateway_discovery_active">Discovery active...</string>
+    <string name="gateway_manual_connection">Manual Connection</string>
+    <string name="gateway_manual_desc">Connect to specific host/port</string>
+    <string name="gateway_host">Host</string>
+    <string name="gateway_port">Port</string>
+    <string name="gateway_port_error">Invalid port</string>
+    <string name="gateway_token">Token</string>
+    <string name="gateway_password">Password</string>
+    <string name="gateway_use_tls">Use TLS</string>
+    <string name="gateway_use_tls_desc">Use encrypted and secure connection</string>
+    <string name="gateway_invalid_params">Invalid host or port</string>
+    <string name="gateway_settings_applied">Settings applied</string>
+    <string name="apply">Apply</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="gateway_discovery_hint">Searching for gateway...</string>
+    <string name="gateway_connecting">Connecting…</string>
+    <string name="connect">Connect</string>
+    <string name="gateway_foreground_service">Foreground Service</string>
+    <string name="gateway_foreground_desc">Keep running in background</string>
+    <string name="gateway_use_node_chat">Use OpenClaw Chat</string>
+    <string name="gateway_use_node_chat_desc">Route chat via OpenClaw</string>
+
+    <!-- Legacy Settings -->
+    <string name="settings_legacy_title">OpenClaw API</string>
+    <string name="settings_legacy_desc">Direct connection to OpenClaw</string>
+
+    <!-- Capability Cards (SMS & Screen) -->
+    <string name="capability_sms">SMS</string>
+    <string name="capability_screen">Screen</string>
+    <string name="capability_on">On</string>
+    <string name="capability_off">Off</string>
+    <string name="capability_screen_active">Active</string>
+
+    <!-- Screen Capture Explain Dialog -->
+    <string name="screen_capture_explain_title">Screen Capture</string>
+    <string name="screen_capture_explain_message">Screen capture lets the AI see your screen when asked. Your permission is required each session. The AI only captures when you explicitly ask it to.</string>
+    <string name="screen_capture_title">Start Screen Capture?</string>
+    <string name="screen_capture_message">This allows the AI to record your screen and understand what you are viewing.</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+
+    <!-- SMS Permission -->
+    <string name="permission_send_sms">SMS</string>
+    <string name="permission_send_sms_desc">Required for the AI to send text messages</string>
+
+    <!-- Canvas Debug Mode -->
+    <string name="canvas_debug_mode">Canvas Debug Overlay</string>
+    <string name="canvas_debug_mode_desc">Show a connection status overlay on the canvas screen</string>
+
+    <!-- Wake Word Sync -->
+    <string name="wake_word_sync_from_server">Get Wake Words from OpenClaw</string>
+    <string name="wake_word_sync_desc">Download wake words configured on OpenClaw to this device.</string>
+    <string name="wake_word_sync_success">Wake words synced</string>
+    <string name="wake_word_sync_failed">Sync failed</string>
+
+    <!-- Location Mode Info -->
+    <string name="location_off">Off</string>
+    <string name="location_coarse">Coarse</string>
+    <string name="location_precise">Precise</string>
+    <string name="location_info_title">Location Accuracy Modes</string>
+    <string name="location_info_message">Off: AI cannot access your location.\n\nCoarse: City/neighborhood level. Uses less battery.\n\nPrecise: GPS accuracy. Higher battery usage.\n\nLong-press this card to see this info again.</string>
+
+    <!-- App Version -->
+    <string name="app_version">Version %s</string>
+
+    <!-- Status Indicators -->
+    <string name="status_online">ONLINE</string>
+    <string name="status_offline">OFFLINE</string>
+    <string name="status_operator_online_node_offline">Operator Online (Node Offline)</string>
+    <string name="status_node_online_operator_offline">Node Online (Operator Offline)</string>
+
+    <!-- Gateway Trust Dialog -->
+    <string name="gateway_trust_title">Trust this OpenClaw connection?</string>
+    <string name="gateway_trust_message">First-time TLS connection.\n\nVerify this SHA-256 fingerprint out-of-band before trusting:\n%s</string>
+    <string name="gateway_trust_confirm">Trust &amp; Connect</string>
+    <string name="gateway_fingerprint_label">SHA-256 Fingerprint:</string>
+
+    <!-- Error Messages -->
+    <string name="gateway_not_connected">Not connected to OpenClaw</string>
+    <string name="agents_fetch_failed">Connected, but failed to load agents</string>
+
+    <!-- Wake Word Mode (Settings) -->
+    <string name="wake_word_node_title">OpenClaw Wake Word</string>
+    <string name="wake_word_node_desc">Detects your wake word and sends a request to OpenClaw.</string>
+    <string name="wake_word_gateway_desc">This device listens for your wake word and sends a command to OpenClaw. Enter the words you want to say to activate the assistant.</string>
+    <string name="wake_word_node_foreground">App Open</string>
+    <string name="wake_word_node_foreground_desc">Listens only while OpenClaw is open.</string>
+    <string name="wake_word_node_always">Always</string>
+    <string name="wake_word_node_always_desc">Continues listening in the background (uses a persistent notification).</string>
+    <string name="wake_word_classic_title">Vosk</string>
+    <string name="wake_word_engine_vosk">Vosk (Local)</string>
+    <string name="wake_words_label">Wake Words</string>
+    <string name="wake_words_placeholder">openclaw, claude</string>
+    <string name="wake_words_help">Comma-separated words that activate the assistant (e.g. "openclaw, claude")</string>
+    <string name="state_verify_fingerprint">Verify gateway TLS fingerprint…</string>
+    <string name="state_failed_fingerprint">Failed: can\'t read TLS fingerprint</string>
+
+    <!-- Hardcoded strings extracted to resources -->
+    <string name="connection_settings">Connection Settings</string>
+    <string name="tab_gateway">OpenClaw</string>
+    <string name="tab_http">OpenClaw API</string>
+    <string name="gateway_configuration">OpenClaw Configuration</string>
+    <string name="http_api_configuration">OpenClaw API Configuration</string>
+    <string name="http_ignore_ssl_errors">Ignore SSL Certificate Errors</string>
+    <string name="http_ignore_ssl_errors_desc">Allow self-signed or invalid HTTPS certificates. Use only on trusted networks.</string>
+    <string name="http_ignore_ssl_errors_warning">⚠️ Security Risk: Disabling SSL verification makes your connection vulnerable to man-in-the-middle (MITM) attacks. An attacker on the same network could intercept or tamper with your data. Only enable this if you fully trust your network and cannot install a proper certificate.</string>
+    <string name="wakeword_connection_type">Voice Session Connection</string>
+    <string name="wakeword_connection_type_desc">Choose the backend for voice sessions started without a wake word, such as long-press Home or headset button.</string>
+    <string name="wakeword_use_gateway">OpenClaw</string>
+    <string name="wakeword_use_http">Hermes Agent</string>
+    <string name="enter_session_name">Enter session name</string>
+    <string name="session_name_optional">Session Name (Optional)</string>
+    <string name="running_tools">Running tools</string>
+    <string name="scroll_to_bottom">Scroll to bottom</string>
+    <string name="hide_instructions">Hide Instructions</string>
+    <string name="show_instructions">Show Instructions</string>
+    <string name="diagnostic_engines">Engines</string>
+    <string name="diagnostic_app_permissions">App Permissions</string>
+    <string name="technical_details">Technical Details:</string>
+    <!-- Update Checker -->
+    <string name="check_for_updates">Check for Updates</string>
+    <string name="checking_update">Checking…</string>
+    <string name="update_available">New version (%s) available</string>
+    <string name="up_to_date">App is up to date</string>
+    <string name="update_action">Update</string>
+    <string name="update_dismiss_action">Dismiss</string>
+
+    <!-- Setup Guide -->
+    <string name="setup_guide_first_run">FIRST RUN</string>
+    <string name="setup_guide_title">WakeHermesClaw\nfor Android</string>
+    <string name="setup_guide_step_format">Step %1$d of %2$d</string>
+    <string name="setup_guide_welcome_title">What You Get</string>
+    <string name="setup_guide_welcome_bullet_1">Use OpenClaw and Hermes Agent from the same native voice client.</string>
+    <string name="setup_guide_welcome_bullet_2">Install one helper on your computer and scan one QR in this app.</string>
+    <string name="setup_guide_welcome_bullet_3">Include LAN or Tailscale endpoints without hand-copying URLs.</string>
+    <string name="setup_guide_welcome_bullet_4">Review the configured backends before entering the app.</string>
+    <string name="setup_guide_connection_title">Backend Connection</string>
+    <string name="setup_guide_connection_guide_title">Get setup code + OpenClaw URL</string>
+    <string name="setup_guide_connection_guide_cmd_1">Run these on the OpenClaw host:</string>
+    <string name="setup_guide_connection_guide_json_desc">`--json` prints `setupCode` and `gatewayUrl`.</string>
+    <string name="setup_guide_connection_discovery_desc">Auto URL discovery is not wired yet. Android emulator uses `10.0.2.2`; real devices need LAN/Tailscale host.</string>
+    <string name="setup_guide_mode_setup_code">OpenClaw</string>
+    <string name="setup_guide_mode_manual">Manual</string>
+    <string name="setup_guide_setup_code_label">SETUP CODE</string>
+    <string name="setup_guide_setup_code_hint">Paste code from `agentvoice-pair`</string>
+    <string name="setup_guide_manual_host">HOST</string>
+    <string name="setup_guide_manual_port">PORT</string>
+    <string name="setup_guide_manual_tls">Use TLS</string>
+    <string name="setup_guide_manual_tls_desc">Switch to secure websocket (`wss`).</string>
+    <string name="setup_guide_manual_token">TOKEN (OPTIONAL)</string>
+    <string name="setup_guide_manual_password">PASSWORD (OPTIONAL)</string>
+    <string name="setup_guide_permissions_title">Permissions</string>
+    <string name="setup_guide_permissions_desc">Grant permissions to enable OpenClaw features.</string>
+    <string name="setup_guide_final_check_title">Final Check</string>
+    <string name="setup_guide_final_check_desc">Verify connection and settings.</string>
+    <string name="setup_guide_finish">Finish</string>
+    <string name="setup_guide_next">Next</string>
+    <string name="setup_guide_next_after_qr">Scan QR first</string>
+    <string name="setup_guide_connection_waiting">No backend has been imported yet. Scan the WakeHermesClaw QR generated by the helper.</string>
+    <string name="setup_guide_connection_ready">%1$d backend(s) imported. Continue to permissions.</string>
+    <string name="setup_guide_configured_backends">%1$d configured</string>
+    <string name="setup_guide_no_backends_yet">No backend is configured yet. Go back and scan the WakeHermesClaw QR.</string>
+    <string name="setup_guide_invalid_code">Invalid setup code.</string>
+    <string name="setup_guide_invalid_url">Invalid OpenClaw URL.</string>
+
+
+
+    <!-- Setup Code Apply & HTTP Sync -->
+    <string name="http_use_gateway_url">Use OpenClaw URL</string>
+    <string name="setup_code_applied">Settings applied!</string>
+    <string name="setup_code_invalid_code">Invalid or incomplete setup code.</string>
+    <string name="setup_code_credential_copy_button">Copy command</string>
+    <string name="setup_code_credential_hint_title">Enter your OpenClaw password or token</string>
+    <string name="setup_code_credential_hint_desc">The setup code configured your server URL. To connect the operator session, enter your OpenClaw password or token below.\n\nRun this command on the host running OpenClaw to retrieve it:</string>
+
+    <!-- Additional Setup Guide Strings -->
+    <string name="permission_camera_desc">Required for the AI to see your camera stream</string>
+    <string name="permission_location_desc">Required for the AI to know your location</string>
+    <string name="setup_guide_auth_token_password">Token + Password</string>
+    <string name="setup_guide_auth_token">Token</string>
+    <string name="setup_guide_auth_password">Password</string>
+    <string name="setup_guide_auth_none">None</string>
+    <string name="setup_guide_gateway_label">OpenClaw</string>
+    <string name="setup_guide_auth_label">Auth</string>
+    <string name="setup_guide_test_connection_desc">Press Test Connection to verify OpenClaw reachability.</string>
+    <string name="setup_guide_e2e_title">Required live test</string>
+    <string name="setup_guide_e2e_target">Primary backend: %1$s</string>
+    <string name="setup_guide_e2e_targets_all">Required backends: %1$s</string>
+    <string name="setup_guide_e2e_openclaw_tls_note">If OpenClaw shows a certificate prompt, approve the fingerprint here before the chat test continues.</string>
+    <string name="setup_guide_e2e_button">Test connection and chat</string>
+    <string name="setup_guide_e2e_testing_connection">Testing %1$s connection...</string>
+    <string name="setup_guide_e2e_waiting_tls">Waiting for certificate approval...</string>
+    <string name="setup_guide_e2e_sending_chat">Sending a setup check message to %1$s...</string>
+    <string name="setup_guide_e2e_success">%1$s replied. You can finish setup.</string>
+    <string name="setup_guide_e2e_success_all">All configured backends passed the required test. You can finish setup.</string>
+    <string name="setup_guide_e2e_openclaw_ready">%1$s: gateway connection verified.</string>
+    <string name="setup_guide_e2e_failed">Setup test failed: %1$s</string>
+    <string name="setup_guide_e2e_reply_preview">Reply: %1$s</string>
+    <string name="setup_guide_connected_to">Connected to %s</string>
+    <string name="setup_guide_testing_in_progress">Testing connection...</string>
+    <string name="setup_guide_connection_state">Connection state: %1$s</string>
+    <string name="setup_guide_pairing_required">Pairing Required</string>
+    <string name="setup_guide_pairing_run_on_host">Run these on the OpenClaw host:</string>
+    <string name="setup_guide_pairing_retest_desc">Then tap Test Connection again.</string>
+    <string name="setup_guide_copied">Copied</string>
+
+    <!-- Credits Screen -->
+    <string name="credits_title">クレジット</string>
+    <string name="credits_back_description">戻る</string>
+    <string name="credits_oss_title">オープンソースライセンス</string>
+    <string name="credits_oss_description">このアプリケーションは以下のオープンソースソフトウェアを使用しています：</string>
+    <string name="credits_voicevox_lib_title">VOICEVOX音声ライブラリ</string>
+    <string name="credits_voicevox_lib_description">このアプリケーションはVOICEVOXの音声ライブラリを使用しています。</string>
+    <string name="credits_voicevox_current_voice">使用している音声</string>
+    <string name="credits_voicevox_open_terms">利用規約を開く</string>
+    <string name="credits_voicevox_about_title">VOICEVOXについて</string>
+    <string name="credits_voicevox_about_description">VOICEVOXは商用・非商用問わず利用可能な日本語音声合成ソフトウェアです。詳細な利用規約は各キャラクターの公式サイトをご確認ください。</string>
+    <string name="credits_voicevox_official_site">VOICEVOX公式サイト</string>
+    <string name="credits_voicevox_terms_link">VOICEVOX利用規約</string>
+    <string name="credits_voicevox_unknown_character">スタイルID: %1$d（詳細情報なし）</string>
+    <string name="credits_support_title">開発をサポートする</string>
+    <string name="credits_support_description">このアプリが役に立った場合は、Ko-fiでの支援をご検討ください。</string>
+    <string name="credits_support_kofi_button">Support the Developer</string>
+
+    <!-- TTS Provider Names and Descriptions -->
+    <string name="tts_provider_local_name">ローカルTTS</string>
+    <string name="tts_provider_local_description">Android標準の音声合成</string>
+    <string name="tts_provider_elevenlabs_description">高品質クラウド音声合成</string>
+    <string name="tts_provider_voicevox_description">日本語音声合成（ずんだもん等）</string>
+
+    <!-- TTS Error Messages -->
+    <string name="tts_error_unknown_type">不明なTTSタイプ: %1$s</string>
+    <string name="tts_error_provider_unavailable">%1$sは利用できません</string>
+    <string name="tts_error_elevenlabs_no_apikey">ElevenLabs API Keyが設定されていません</string>
+    <string name="tts_error_openai_no_apikey">OpenAI API Keyが設定されていません</string>
+    <string name="tts_error_rig_qwen_no_url">Rig Qwen TTS server URLが設定されていません</string>
+    <string name="tts_provider_rig_qwen_description">Qwen3-TTS on the Windows GPU box</string>
+    <string name="tts_error_voicevox_dict_missing">OpenJTalk辞書が見つかりません</string>
+    <string name="tts_error_voicevox_dict_required">OpenJTalk辞書が必要です</string>
+    <string name="tts_error_voicevox_not_initialized">VOICEVOXが初期化されていません</string>
+    <string name="tts_error_voicevox_terms_required">VOICEVOX利用規約に同意してください</string>
+    <string name="tts_error_not_initialized">初期化されていません</string>
+    <string name="tts_error_stopped">停止しました</string>
+    <string name="tts_error_generic">エラーが発生しました</string>
+
+    <!-- OpenAI Model Descriptions -->
+    <string name="openai_model_desc_latest">最新・最も信頼性が高い</string>
+    <string name="openai_model_desc_low_latency">低レイテンシー</string>
+    <string name="openai_model_desc_hd">高品質</string>
+
+    <!-- VoiceVox Display Strings -->
+    <string name="voicevox_unknown_vvm">不明</string>
+    <string name="voicevox_other_styles">他%1$dスタイル</string>
+    <string name="voicevox_other_chars">他%1$dキャラ</string>
+    <string name="voicevox_size_approx_mb">約%1$dMB</string>
+    <string name="voicevox_size_unknown">不明</string>
+
+
+
+    <!-- Onboarding / Permissions Toggles -->
+    <string name="permission_discovery">Discovery</string>
+    <string name="permission_discovery_desc">Find and connect to devices on your local network</string>
+    <string name="permission_contacts">Contacts</string>
+    <string name="permission_contacts_desc">Allow AI to access and manage your contacts</string>
+    <string name="permission_calendar">Calendar</string>
+    <string name="permission_calendar_desc">Allow AI to see and manage your calendar events</string>
+    <string name="permission_motion">Motion &amp; Fitness</string>
+    <string name="permission_motion_desc">Required for step counting and activity detection</string>
+    <string name="permission_special_access">Special Access</string>
+    <string name="permission_notification_listener">Notification Listener</string>
+    <string name="permission_notification_listener_desc">Required for AI to read and manage notifications</string>
+    <string name="permission_install_unknown_apps">Install Unknown Apps</string>
+    <string name="permission_install_unknown_apps_desc">Allow AI to install app updates</string>
+    <string name="permission_toggle_accessibility_label">Toggle %1$s permission</string>
+    <string name="permission_summary_title">Permissions Summary</string>
+    <string name="permission_summary_format">%1$d standard permissions, %2$d special access granted</string>
+
+    <string name="qr_scan_prompt">Scan QR Code</string>
+<string name="qr_scan_desc">Align the QR code within the frame to scan it</string>
+    <string name="qr_scan_unavailable">QR scanning is unavailable. Please update Google Play Services.</string>
+    <string name="setup_guide_qr_scan_title">OpenClaw QR pairing</string>
+    <string name="setup_guide_qr_scan_cmd_label">Run this on the OpenClaw host, then scan the QR in this app:</string>
+    <string name="setup_guide_code_input_title">Option 2: Enter Setup Code</string>
+    <!-- Bottom Navigation Tabs -->
+    <string name="tab_nav_home">Home</string>
+    <string name="tab_nav_chat">Chat</string>
+    <string name="tab_nav_terminal">Terminal</string>
+    <string name="tab_nav_bridge">Bridge</string>
+    <string name="tab_nav_canvas">Canvas</string>
+    <string name="tab_nav_settings">Settings</string>
+    <string name="tab_nav_cron">Cron</string>
+    <string name="cron_title">Cron Jobs</string>
+    <string name="cron_no_jobs">No cron jobs scheduled</string>
+    <string name="cron_add_job">Add Job</string>
+    <string name="cron_edit_job">Edit Job</string>
+    <string name="cron_delete_job">Delete Job</string>
+    <string name="cron_job_name">Job Name</string>
+    <string name="cron_job_schedule">Schedule (Cron expression)</string>
+    <string name="cron_job_prompt">Prompt</string>
+    <string name="cron_job_repeat">Repeat times (optional)</string>
+    <string name="cron_job_enabled">Enabled</string>
+    <string name="cron_save">Save</string>
+    <string name="cron_cancel">Cancel</string>
+    <string name="cron_disable_all">Disable all</string>
+    <string name="cron_disable_all_confirm_title">Disable all jobs?</string>
+    <string name="cron_disable_all_confirm_body">All enabled jobs in this tab will be turned off.</string>
+    <string name="cron_delete_confirm">Are you sure you want to delete this job?</string>
+    <string name="cron_error_fetch">Failed to fetch jobs</string>
+    <string name="cron_error_save">Failed to save job</string>
+    <string name="cron_error_delete">Failed to delete job</string>
+    <string name="cron_empty_fields">Name and schedule are required</string>
+    <string name="cron_job_deliver">Deliver target</string>
+    <string name="cron_owner_hermes_agent">HermesAgent</string>
+    <string name="cron_owner_openclaw">OpenClaw</string>
+    <string name="cron_hermes_not_configured">HermesAgent cron is not configured</string>
+    <string name="cron_hermes_not_configured_desc">Add and enable a Hermes API Server backend in Settings to manage HermesAgent cron jobs.</string>
+    <string name="cron_openclaw_title">OpenClaw cron</string>
+    <string name="cron_openclaw_not_configured_desc">No enabled OpenClaw backend is configured.</string>
+    <string name="cron_job_deliver_value">Delivery: %1$s</string>
+    <string name="cron_job_prompt_value">Prompt: %1$s</string>
+    <string name="cron_job_repeat_value">Repeat: %1$d / %2$d</string>
+    <string name="cron_deliver_local_only">Local only</string>
+    <string name="cron_deliver_origin">Origin channel</string>
+    <string name="cron_deliver_all">All Hermes channels</string>
+    <string name="cron_deliver_unknown">Unknown</string>
+    <string name="attach_file">Attach file</string>
+    <string name="file">File</string>
+    <string name="image_attachment">Image attachment</string>
+    <string name="unsupported_attachment">Unsupported attachment</string>
+    <string name="canvas_placeholder_title">Canvas</string>
+    <string name="canvas_placeholder_body">Canvas is a display area controlled by the AI assistant. Ask the assistant in Chat to show something here.</string>
+    <string name="canvas_go_to_chat">Go to Chat</string>
+    <string name="canvas_chat_hint">What to show on Canvas?</string>
+    <string name="canvas_chat_not_connected">Connect to OpenClaw to chat</string>
+    <string name="canvas_chat_send">Send</string>
+    <string name="canvas_status_sending">Sending...</string>
+    <string name="canvas_status_thinking">Thinking...</string>
+    <string name="canvas_status_tool">Using tools...</string>
+    <string name="canvas_status_loading">Loading Canvas...</string>
+    <string name="canvas_diag_no_canvas">AI did not use Canvas — text response shown below.\nCanvas tools may not be available or enabled.</string>
+    <string name="canvas_diag_not_connected">Not connected to OpenClaw. Connect to allow AI to operate Canvas.</string>
+    <string name="media_button_enabled">Headset Button Trigger</string>
+    <string name="media_button_enabled_desc">Start voice chat by pressing the button on a Bluetooth headset or wired headphones. Requires Wake Word to be enabled.</string>
+    <string name="wake_word_debug_enabled">Wake Word Debug Log</string>
+    <string name="wake_word_debug_enabled_desc">Show verbose Vosk status logs on the home screen to help diagnose wake word issues.</string>
+    <string name="wake_word_debug_panel_title">Wake Word Debug Log</string>
+    <string name="wake_word_debug_empty">Waiting for Vosk events…</string>
+    <string name="clear">Clear</string>
+
+    <string name="action_collapse">Collapse</string>
+    <string name="action_expand">Expand</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_hide_token">Hide token</string>
+    <string name="action_show_token">Show token</string>
+    <string name="action_hide_password">Hide password</string>
+    <string name="action_show_password">Show password</string>
+    <string name="action_hide_api_key">Hide API Key</string>
+    <string name="action_show_api_key">Show API Key</string>
+    <string name="action_refresh_agents">Refresh Agents</string>
+
+    <string name="action_copy">Copy</string>
+    <string name="error_mic_privacy_title">Microphone Access Blocked</string>
+    <string name="error_mic_privacy_message">Your device\'s microphone privacy toggle is off. Enable it in Settings &gt; Privacy &gt; Microphone.</string>
+
+    <string name="av_pairing_review_title">Review detected setup</string>
+    <string name="av_pairing_review_desc">Confirm what the QR contains before applying it. You can edit URLs, keys, and setup codes here.</string>
+    <string name="av_pairing_display_name">Display name</string>
+    <string name="av_pairing_fallback_urls_hint">One URL per line, or separate with commas.</string>
+    <string name="av_pairing_runs_api">Use Runs API</string>
+    <string name="av_pairing_streaming">Use streaming</string>
+    <string name="av_pairing_openclaw_setup_code">OpenClaw setup code</string>
+    <string name="av_pairing_openclaw_decoded">Decoded OpenClaw URL</string>
+    <string name="av_pairing_primary_title">Primary backend</string>
+    <string name="av_pairing_primary_hermes">Use Hermes Agent as primary</string>
+    <string name="av_pairing_primary_openclaw">Use OpenClaw as primary</string>
+    <string name="av_pairing_review_loaded">QR contents loaded. Review and apply them.</string>
+    <string name="av_pairing_apply_review">Apply reviewed setup</string>
+    <string name="av_settings_no_hermes">No Hermes Agent backend is configured yet.</string>
+    <string name="av_settings_no_openclaw">No OpenClaw backend is configured yet.</string>
+    <string name="av_settings_openclaw_advanced">OpenClaw advanced connection details</string>
+    <string name="av_backend_url_unset">URL unset</string>
+    <string name="av_backend_host_unset">Host unset</string>
+    <string name="av_home_connections_title">Connections</string>
+    <string name="av_home_connected">Connected</string>
+    <string name="av_home_configured">Configured</string>
+    <string name="av_home_reachable">Reachable</string>
+    <string name="av_home_configured_not_connected">Configured, not connected</string>
+    <string name="av_home_not_configured">Not configured</string>
+    <string name="av_home_primary_chip">Primary</string>
+    <string name="av_home_connection_detail">%1$s · %2$s</string>
+    <string name="av_home_test_connection">Test connection</string>
+    <string name="av_home_test_ok">Connected: %1$s (%2$dms)</string>
+    <string name="av_home_test_failed">Failed: %1$s</string>
+    <string name="permissions_for_agent_voice_title">Android capabilities</string>
+    <string name="av_home_disconnected">Disconnected</string>
+    <string name="av_home_test_ok_short">OK</string>
+    <string name="av_home_test_failed_short">Failed</string>
+</resources>
