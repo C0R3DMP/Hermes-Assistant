@@ -155,3 +155,28 @@ Hermes unit tests:
 A live test is available with `API_SERVER_KEY` and `API_SERVER_URL` set
 (`HermesLiveLocalTest`, `HermesLiveInstrumentedTest`). It is skipped when the
 environment variables are absent.
+
+## 9. Verification record
+
+Checked on 2026-12-11 against a real `hermes gateway` (`hermes-agent` 0.19.0,
+API server on port 8642):
+
+- 26 live API checks passed: `/health` and `/v1/health`; 401 for a missing or
+  wrong key; `/v1/models`; non-streaming and SSE chat; Arabic text in both
+  modes; conversation history; Runs API create, events and status; and
+  `/v1/runs/{id}/stop` (final status `cancelled`).
+- 3 live tests passed inside the app's own `HermesApiServerClient`:
+  connection test, model catalog, and a Runs API streaming reply that carried
+  `session_id` plus `conversation_history`.
+- Unit tests: 236 tests, 0 failures, 3 skipped (the live tests, which need
+  environment variables). Lint: 0 errors, 716 warnings, 14 hints.
+
+Limits of this verification:
+
+- The model behind Hermes was a local OpenAI-compatible stub, because the test
+  machine has no LLM provider key. Hermes itself was the real server.
+- The Runs API 404 fallback is covered by MockWebServer unit tests only. Hermes
+  0.19.0 implements the Runs API, so a natural 404 cannot be produced; a test
+  proxy that returns 404 could not be driven reliably from the JVM client.
+- No Android device or emulator was available. Install, voice routing, restart
+  persistence and Logcat were therefore not checked on a device.
