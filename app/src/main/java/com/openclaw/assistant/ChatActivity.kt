@@ -47,6 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
@@ -444,6 +447,7 @@ fun ChatScreen(
     }
 
     Scaffold(
+            containerColor = Color(0xFF0B0E14),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
@@ -451,14 +455,30 @@ fun ChatScreen(
                         val sessionTitle = allSessions.find { it.id == currentSessionId }?.title
                             ?: initialSessionTitle
                             ?: stringResource(R.string.new_chat)
+                        val activeAgentLabel = uiState.displayName.takeIf { it.isNotBlank() } ?: "Hermes Agent"
                         Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                sessionTitle,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                color = Color(0xFFF8FAFC),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(Color(0xFF10B981), CircleShape)
+                                )
                                 Text(
-                                    sessionTitle,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    text = activeAgentLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF94A3B8),
                                     maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -469,15 +489,30 @@ fun ChatScreen(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = {
+                                if (!voiceModeOpen) {
+                                    voiceModeOpen = true
+                                    onVoiceModeChanged(true)
+                                }
+                                onStartListening()
+                            }
+                        ) {
+                            Icon(
+                                Icons.Default.GraphicEq,
+                                contentDescription = stringResource(R.string.voice_mode_title),
+                                tint = Color(0xFF38BDF8)
+                            )
+                        }
                         IconButton(onClick = { showChatSettings = true }) {
                             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.chat_settings_title))
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.primary,
-                        navigationIconContentColor = MaterialTheme.colorScheme.primary,
-                        actionIconContentColor = MaterialTheme.colorScheme.primary
+                        containerColor = Color(0xFF0F131C),
+                        titleContentColor = Color(0xFFF8FAFC),
+                        navigationIconContentColor = Color(0xFFF8FAFC),
+                        actionIconContentColor = Color(0xFF94A3B8)
                     )
                 )
             },
@@ -695,10 +730,8 @@ fun DateHeader(dateText: String) {
 fun MessageBubble(message: ChatMessage) {
     val isUser = message.isUser
     val alignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
-    val containerColor = if (isUser) Color(0xFFFFBCA3) else Color(0xFFE8F5E9) // Light green for AI
-    val contentColor = Color(0xFF1E1E1E) // Dark grey for both
+    val contentColor = if (isUser) Color(0xFFF8FAFC) else Color(0xFFE2E8F0)
 
-    // Friendly rounded shapes with tail on sender's side
     val shape = if (isUser) {
         RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
     } else {
@@ -710,18 +743,29 @@ fun MessageBubble(message: ChatMessage) {
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val bubbleBrush = if (isUser) {
+        Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF2563EB)))
+    } else {
+        Brush.linearGradient(listOf(Color(0xFF131824), Color(0xFF131824)))
+    }
 
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = alignment
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = containerColor),
+        Surface(
+            color = Color.Transparent,
             shape = shape,
-            modifier = Modifier.widthIn(max = 300.dp)
+            border = if (isUser) null else BorderStroke(1.dp, Color(0xFF1E293B)),
+            modifier = Modifier.widthIn(max = 308.dp)
         ) {
             SelectionContainer {
-                Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(bubbleBrush)
+                        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp)
+                ) {
                     if (isUser) {
                         Text(
                             text = message.text,
@@ -1283,8 +1327,8 @@ fun ChatInputArea(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(16.dp),
+            .background(Color(0xFF0B0E14))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
@@ -1294,7 +1338,7 @@ fun ChatInputArea(
             Icon(
                 imageVector = androidx.compose.material.icons.Icons.Default.AttachFile,
                 contentDescription = stringResource(R.string.attach_file),
-                tint = MaterialTheme.colorScheme.primary
+                tint = Color(0xFF94A3B8)
             )
         }
 
@@ -1304,26 +1348,28 @@ fun ChatInputArea(
             modifier = Modifier
                 .weight(1f)
                 .padding(end = 8.dp),
-            placeholder = { Text(stringResource(R.string.ask_hint)) },
+            placeholder = { Text(stringResource(R.string.ask_hint), color = Color(0xFF94A3B8)) },
             maxLines = 4,
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(26.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                focusedBorderColor = Color(0xFF38BDF8),
+                unfocusedBorderColor = Color(0xFF263248),
+                focusedContainerColor = Color(0xFF151B28),
+                unfocusedContainerColor = Color(0xFF151B28),
+                focusedTextColor = Color(0xFFF8FAFC),
+                unfocusedTextColor = Color(0xFFF8FAFC),
+                cursorColor = Color(0xFF38BDF8)
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-            // keyboardActions removed to allow newline on Enter
         )
 
         val canSend = value.isNotBlank() || hasAttachments
 
         val fabColor = when {
-            canSend -> MaterialTheme.colorScheme.primary
-            isListening -> MaterialTheme.colorScheme.error
-            isSpeaking -> Color(0xFF2196F3) // Blue to indicate interrupt
-            else -> MaterialTheme.colorScheme.primary
+            canSend -> Color(0xFF2563EB)
+            isListening -> Color(0xFFEF4444)
+            isSpeaking -> Color(0xFF10B981)
+            else -> Color(0xFF38BDF8)
         }
 
         val iconDesc = if (!canSend) {

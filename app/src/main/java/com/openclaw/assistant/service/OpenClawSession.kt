@@ -116,13 +116,15 @@ class OpenClawSession(
     private var voiceLanguage = mutableStateOf("") // Listening language, empty = Auto
 
     private fun effectiveVoiceTarget(): String {
-        return sessionArgs?.getString(OpenClawAssistantService.EXTRA_VOICE_TARGET)
-            ?.takeIf { it == SettingsRepository.VOICE_TARGET_OPENCLAW || it == SettingsRepository.VOICE_TARGET_HERMES }
-            ?: if (settings.wakewordConnectionType == SettingsRepository.CONNECTION_TYPE_GATEWAY) {
-                SettingsRepository.VOICE_TARGET_OPENCLAW
-            } else {
-                SettingsRepository.VOICE_TARGET_HERMES
-            }
+        val backends = com.openclaw.assistant.backend.BackendRepository
+            .getInstance(context)
+            .backends
+            .value
+        return VoiceBackendSelector.resolveVoiceTarget(
+            explicitTarget = sessionArgs?.getString(OpenClawAssistantService.EXTRA_VOICE_TARGET),
+            backends = backends,
+            fallbackConnectionType = settings.wakewordConnectionType,
+        )
     }
 
     private fun isOpenClawVoiceTarget(): Boolean {
@@ -331,18 +333,29 @@ class OpenClawSession(
             }
         }
         
-        // Check settings
-        if (!settings.isConfigured()) {
+        val backends = com.openclaw.assistant.backend.BackendRepository.getInstance(context).backends.value
+        val target = effectiveVoiceTarget()
+        val nodeRuntime = (context.applicationContext as OpenClawApplication).nodeRuntime
+        val selectedBackendId = VoiceBackendSelector.selectBackendId(
+            voiceTarget = target,
+            backends = backends,
+            gatewayHealthy = nodeRuntime.chatHealthOk.value,
+        )
+        val selectedBackend = backends.firstOrNull { it.id == selectedBackendId }
+
+        // Check settings or configured backend repository
+        if (selectedBackend == null && !settings.isConfigured()) {
             currentState.value = AssistantState.ERROR
             errorMessage.value = context.getString(R.string.error_config_required)
             displayText.value = context.getString(R.string.config_required)
             return
         }
 
-        // For Gateway mode, fail fast if the gateway is not healthy
-        if (isOpenClawVoiceTarget()) {
-            val nodeRuntime = (context.applicationContext as OpenClawApplication).nodeRuntime
-            if (!nodeRuntime.chatHealthOk.value) {
+        // Only fail fast on Gateway health when the active voice target actually uses OpenClaw Gateway
+        if (target == SettingsRepository.VOICE_TARGET_OPENCLAW) {
+            val needsGateway = selectedBackend?.type == com.openclaw.assistant.backend.BackendType.OPENCLAW_GATEWAY ||
+                (selectedBackend == null && settings.connectionType == SettingsRepository.CONNECTION_TYPE_GATEWAY)
+            if (needsGateway && !nodeRuntime.chatHealthOk.value) {
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_gateway_not_connected)
                 displayText.value = context.getString(R.string.config_required)
@@ -449,6 +462,7 @@ class OpenClawSession(
     private var isUserDismissed = false
     private val isVoiceMicMuted = mutableStateOf(false)
     private val continuousVoiceLoop = mutableStateOf(true)
+    @Volatile private var detectedInputLanguage: String? = null
 
     private fun startListening(initialDelayMs: Long = 50L) {
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
@@ -514,6 +528,9 @@ class OpenClawSession(
                             }
                             is SpeechResult.RmsChanged -> {
                                 audioLevel.value = result.rmsdB
+                            }
+                            is SpeechResult.DetectedLanguage -> {
+                                detectedInputLanguage = result.languageTag
                             }
                             is SpeechResult.PartialResult -> {
                                 partialText.value = result.text
@@ -1032,6 +1049,7 @@ class OpenClawSession(
         Log.d(TAG, "speakResponse() called, text length=${text.length}")
         // Thinking sound continues until TTSState.Speaking is received
         currentState.value = AssistantState.PREPARING_SPEECH
+        ttsManager.setLanguageHint(detectedInputLanguage)
         val cleanText = TTSUtils.stripMarkdownForSpeech(text)
 
         speakingJob = scope.launch {

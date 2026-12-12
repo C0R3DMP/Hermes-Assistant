@@ -23,6 +23,16 @@ import kotlinx.coroutines.launch
  */
 class SpeechRecognizerManager(private val context: Context) {
 
+    data class RecognitionLanguageConfig(
+        val isAuto: Boolean,
+        val extraLanguage: String?,
+        val extraLanguagePreference: String?,
+        val enableLanguageDetection: Boolean,
+        val enableLanguageSwitch: Boolean,
+        val onlyReturnLanguagePreference: Boolean?,
+        val allowedDetectionLanguages: List<String>,
+    )
+
     companion object {
         /** Setting value that asks the recognizer to detect the spoken language. */
         const val AUTO_LANGUAGE = "auto"
@@ -30,8 +40,32 @@ class SpeechRecognizerManager(private val context: Context) {
         /** Languages the device recognizer may pick from in Auto mode. */
         val AUTO_DETECT_LANGUAGES = arrayListOf("ar-SA", "tr-TR", "en-US")
 
-        /** API level that added language detection and language switch. */
-        const val LANGUAGE_DETECTION_API = 34
+        /** API level 33 (Android 13) added EXTRA_ENABLE_LANGUAGE_DETECTION. */
+        const val LANGUAGE_DETECTION_API = 33
+
+        /** API level 34 (Android 14) added EXTRA_ENABLE_LANGUAGE_SWITCH. */
+        const val LANGUAGE_SWITCH_API = 34
+
+        fun resolveRecognitionConfig(
+            language: String?,
+            sdkInt: Int = Build.VERSION.SDK_INT,
+        ): RecognitionLanguageConfig {
+            val explicitLanguage = language
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals(AUTO_LANGUAGE, ignoreCase = true) }
+            val isAuto = explicitLanguage == null
+            val enableDetection = isAuto && sdkInt >= LANGUAGE_DETECTION_API
+            val enableSwitch = isAuto && sdkInt >= LANGUAGE_SWITCH_API
+            return RecognitionLanguageConfig(
+                isAuto = isAuto,
+                extraLanguage = explicitLanguage,
+                extraLanguagePreference = explicitLanguage,
+                enableLanguageDetection = enableDetection,
+                enableLanguageSwitch = enableSwitch,
+                onlyReturnLanguagePreference = if (enableDetection) false else null,
+                allowedDetectionLanguages = if (enableDetection) AUTO_DETECT_LANGUAGES.toList() else emptyList(),
+            )
+        }
     }
 
     private var recognizer: SpeechRecognizer? = null
@@ -68,17 +102,11 @@ class SpeechRecognizerManager(private val context: Context) {
      * written with Arabic letters. Older devices keep the system default.
      */
     fun startListening(language: String? = null, silenceTimeoutMs: Long = 2500L): Flow<SpeechResult> = callbackFlow {
-        val explicitLanguage = language
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() && !it.equals(AUTO_LANGUAGE, ignoreCase = true) }
-        val autoDetect = explicitLanguage == null && Build.VERSION.SDK_INT >= LANGUAGE_DETECTION_API
-        // No explicit language: use the device language as a hint where the
-        // platform has no language detection.
-        val targetLanguage = explicitLanguage ?: Locale.getDefault().toLanguageTag()
+        val langConfig = resolveRecognitionConfig(language, Build.VERSION.SDK_INT)
 
         android.util.Log.e(
             "SpeechRecognizerManager",
-            "startListening called, language=$targetLanguage, explicit=${explicitLanguage != null}, autoDetect=$autoDetect, isAvailable=${isAvailable()}"
+            "startListening called, explicit=${langConfig.extraLanguage}, isAuto=${langConfig.isAuto}, autoDetect=${langConfig.enableLanguageDetection}, isAvailable=${isAvailable()}"
         )
 
         // Always destroy and recreate recognizer to avoid race condition
@@ -165,8 +193,14 @@ class SpeechRecognizerManager(private val context: Context) {
                 val confidence = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
                 
                 if (!matches.isNullOrEmpty()) {
+                    val bestText = matches[0]
+                    if (langConfig.isAuto) {
+                        VoiceLanguage.detectBcp47Tag(bestText)?.let { detectedTag ->
+                            trySend(SpeechResult.DetectedLanguage(detectedTag))
+                        }
+                    }
                     trySend(SpeechResult.Result(
-                        text = matches[0],
+                        text = bestText,
                         confidence = confidence?.getOrNull(0) ?: 0f,
                         alternatives = matches.drop(1)
                     ))
@@ -202,17 +236,27 @@ class SpeechRecognizerManager(private val context: Context) {
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            if (!autoDetect) {
-                // An explicit choice of the user is always honored.
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, targetLanguage)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, targetLanguage)
-            } else {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, AUTO_DETECT_LANGUAGES)
+            if (langConfig.extraLanguage != null) {
+                // Explicit language (AR / TR / EN) is strictly honored.
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, langConfig.extraLanguage)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langConfig.extraLanguagePreference)
+            } else if (langConfig.enableLanguageDetection) {
+                // Auto mode on API 33+: enable multi-language detection without forcing device locale (e.g. ar-SA).
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
                 putExtra(
-                    RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
-                    RecognizerIntent.LANGUAGE_SWITCH_BALANCED
+                    RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                    ArrayList(langConfig.allowedDetectionLanguages)
                 )
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+                if (langConfig.enableLanguageSwitch) {
+                    putExtra(
+                        RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
+                        RecognizerIntent.LANGUAGE_SWITCH_BALANCED
+                    )
+                }
+            } else {
+                // Auto mode on older APIs: avoid forcing Arabic locale onto English/Turkish speech.
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.ROOT.toLanguageTag())
             }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)

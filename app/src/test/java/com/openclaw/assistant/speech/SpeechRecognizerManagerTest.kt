@@ -1,0 +1,51 @@
+package com.openclaw.assistant.speech
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SpeechRecognizerManagerTest {
+
+    @Test
+    fun autoModeOnApi33PlusEnablesMultilingualDetectionWithoutForcingLocale() {
+        val cfg33 = SpeechRecognizerManager.resolveRecognitionConfig(language = null, sdkInt = 33)
+        assertTrue(cfg33.isAuto)
+        assertNull(cfg33.extraLanguage)
+        assertNull(cfg33.extraLanguagePreference)
+        assertTrue(cfg33.enableLanguageDetection)
+        assertFalse(cfg33.enableLanguageSwitch)
+        assertEquals(false, cfg33.onlyReturnLanguagePreference)
+        assertEquals(listOf("ar-SA", "tr-TR", "en-US"), cfg33.allowedDetectionLanguages)
+
+        val cfg34 = SpeechRecognizerManager.resolveRecognitionConfig(language = "auto", sdkInt = 34)
+        assertTrue(cfg34.isAuto)
+        assertNull(cfg34.extraLanguage)
+        assertTrue(cfg34.enableLanguageDetection)
+        assertTrue(cfg34.enableLanguageSwitch)
+        assertEquals(false, cfg34.onlyReturnLanguagePreference)
+        assertEquals(listOf("ar-SA", "tr-TR", "en-US"), cfg34.allowedDetectionLanguages)
+    }
+
+    @Test
+    fun explicitLanguageStrictlySetsExtraLanguageAndDisablesAutoDetection() {
+        for (tag in listOf("ar-SA", "tr-TR", "en-US")) {
+            val cfg = SpeechRecognizerManager.resolveRecognitionConfig(language = tag, sdkInt = 34)
+            assertFalse(cfg.isAuto)
+            assertEquals(tag, cfg.extraLanguage)
+            assertEquals(tag, cfg.extraLanguagePreference)
+            assertFalse(cfg.enableLanguageDetection)
+            assertFalse(cfg.enableLanguageSwitch)
+            assertNull(cfg.onlyReturnLanguagePreference)
+            assertTrue(cfg.allowedDetectionLanguages.isEmpty())
+        }
+    }
+
+    @Test
+    fun detectsArabicTurkishAndEnglishTagsFromRecognizedText() {
+        assertEquals("ar-SA", VoiceLanguage.detectBcp47Tag("مرحبا كيف حالك اليوم"))
+        assertEquals("tr-TR", VoiceLanguage.detectBcp47Tag("Merhaba bugün nasılsın"))
+        assertEquals("en-US", VoiceLanguage.detectBcp47Tag("How are you"))
+    }
+}

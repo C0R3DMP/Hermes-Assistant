@@ -3,6 +3,35 @@ package com.openclaw.assistant.backend
 import com.openclaw.assistant.data.SettingsRepository
 
 object VoiceBackendSelector {
+
+    fun resolveVoiceTarget(
+        explicitTarget: String?,
+        backends: List<AgentBackendConfig>,
+        fallbackConnectionType: String,
+    ): String {
+        val explicit = explicitTarget?.takeIf {
+            it == SettingsRepository.VOICE_TARGET_OPENCLAW ||
+                it == SettingsRepository.VOICE_TARGET_HERMES
+        }
+        if (explicit != null) return explicit
+
+        val enabled = backends.filter { it.enabled }
+        val primary = enabled.firstOrNull { it.isPrimary } ?: enabled.firstOrNull()
+        if (primary != null) {
+            return when (primary.type) {
+                BackendType.HERMES_API_SERVER -> SettingsRepository.VOICE_TARGET_HERMES
+                BackendType.OPENCLAW_GATEWAY,
+                BackendType.OPENCLAW_HTTP -> SettingsRepository.VOICE_TARGET_OPENCLAW
+            }
+        }
+
+        return if (fallbackConnectionType == SettingsRepository.CONNECTION_TYPE_GATEWAY) {
+            SettingsRepository.VOICE_TARGET_OPENCLAW
+        } else {
+            SettingsRepository.VOICE_TARGET_HERMES
+        }
+    }
+
     fun selectBackendId(
         voiceTarget: String,
         backends: List<AgentBackendConfig>,

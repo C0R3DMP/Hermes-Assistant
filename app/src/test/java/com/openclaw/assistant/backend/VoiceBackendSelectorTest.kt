@@ -68,6 +68,33 @@ class VoiceBackendSelectorTest {
         assertNull(selected)
     }
 
+
+    @Test fun `overlay without explicit wakeword routes to primary hermes backend`() {
+        val openClaw = backend("openclaw", BackendType.OPENCLAW_GATEWAY, primary = false)
+        val hermes = backend("hermes", BackendType.HERMES_API_SERVER, primary = true)
+
+        val target = VoiceBackendSelector.resolveVoiceTarget(
+            explicitTarget = null,
+            backends = listOf(openClaw, hermes),
+            fallbackConnectionType = SettingsRepository.CONNECTION_TYPE_GATEWAY,
+        )
+
+        assertEquals(SettingsRepository.VOICE_TARGET_HERMES, target)
+    }
+
+    @Test fun `explicit wakeword target overrides primary backend`() {
+        val openClaw = backend("openclaw", BackendType.OPENCLAW_GATEWAY, primary = false)
+        val hermes = backend("hermes", BackendType.HERMES_API_SERVER, primary = true)
+
+        val target = VoiceBackendSelector.resolveVoiceTarget(
+            explicitTarget = SettingsRepository.VOICE_TARGET_OPENCLAW,
+            backends = listOf(openClaw, hermes),
+            fallbackConnectionType = SettingsRepository.CONNECTION_TYPE_GATEWAY,
+        )
+
+        assertEquals(SettingsRepository.VOICE_TARGET_OPENCLAW, target)
+    }
+
     private fun backend(id: String, type: BackendType, primary: Boolean = false) = AgentBackendConfig(
         id = id,
         displayName = id,

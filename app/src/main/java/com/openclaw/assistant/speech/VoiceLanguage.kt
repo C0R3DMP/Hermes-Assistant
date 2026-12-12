@@ -160,6 +160,13 @@ object VoiceLanguage {
      * Locale to speak [text] in. Falls back to [fallbackTag] (then the system
      * locale) when the script is not Arabic, Turkish or Latin.
      */
+    fun detectBcp47Tag(text: String): String? = when (detect(text)) {
+        SpokenLanguage.ARABIC -> "ar-SA"
+        SpokenLanguage.TURKISH -> "tr-TR"
+        SpokenLanguage.ENGLISH -> "en-US"
+        SpokenLanguage.UNKNOWN -> null
+    }
+
     fun localeFor(text: String, fallbackTag: String? = null): Locale {
         val tag = detect(text).bcp47 ?: fallbackTag?.takeIf { it.isNotBlank() }
         return if (tag != null) Locale.forLanguageTag(tag) else Locale.getDefault()

@@ -1,5 +1,6 @@
 package com.openclaw.assistant.ui.voice
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,8 +10,10 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,24 +31,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,46 +62,39 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openclaw.assistant.R
+import com.openclaw.assistant.speech.VoiceLanguage
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * Colors of the dark Voice Mode surface.
- *
- * The card keeps its own dark surface instead of the app color scheme, so it
- * looks the same inside the app and as an assistant overlay above the home
- * screen.
+ * Obsidian AI palette for the dark Voice Mode surface and Chat UI.
  */
 object VoiceSkin {
-    /** Dark surface of the card. */
-    val Surface = Color(0xFF111318)
+    val BackgroundTop = Color(0xFF0B0E14)
+    val BackgroundBottom = Color(0xFF131824)
+    val Surface = Color(0xFF131824)
+    val GlassSurface = Color(0xFF161C2B)
+    val Border = Color(0xFF263248)
 
-    /** 1 dp hairline border around the card. */
-    val Border = Color(0xFF262C38)
-
-    /** Listening: calm sky blue. */
     val Listening = Color(0xFF38BDF8)
-
-    /** Thinking: soft amber. */
+    val Violet = Color(0xFF818CF8)
     val Thinking = Color(0xFFF59E0B)
-
-    /** Speaking: calm emerald. */
-    val Speaking = Color(0xFF10B981)
-
-    /** Idle and error accents. */
+    val Speaking = Color(0xFF34D399)
+    val LoopEmerald = Color(0xFF10B981)
     val Idle = Color(0xFF64748B)
-    val Error = Color(0xFFEF4444)
+    val Error = Color(0xFFF87171)
 
-    /** Text on the card. */
-    val OnSurface = Color(0xFFE8EAED)
-    val Secondary = Color(0xFF9AA4B2)
+    val OnSurface = Color(0xFFF8FAFC)
+    val Secondary = Color(0xFF94A3B8)
+    val AssistantText = Color(0xFFCBD5E1)
 }
 
-/** Accent color for a phase: blue, amber, emerald, grey or red. */
+/** Accent color for a phase. */
 fun phaseAccent(phase: VoicePhase): Color = when (phase) {
     VoicePhase.LISTENING -> VoiceSkin.Listening
     VoicePhase.THINKING -> VoiceSkin.Thinking
@@ -102,83 +104,149 @@ fun phaseAccent(phase: VoicePhase): Color = when (phase) {
 }
 
 /**
- * Living waveform bar.
+ * Animated AI Orb / Fluid Halo.
  *
- * The bars follow the microphone level and move by phase: a calm blue pulse
- * while listening, a slow amber flow while thinking and a soft emerald wave
- * while speaking.
+ * Replaces the dotted bar with a luminous energy orb and fluid concentric
+ * halo rings driven by [phase] and [audioLevel].
  */
 @Composable
-fun LivingWaveformBar(
+fun AnimatedAiOrb(
     phase: VoicePhase,
     audioLevel: Float,
     modifier: Modifier = Modifier,
 ) {
-    val accent = phaseAccent(phase)
     val level by animateFloatAsState(
         targetValue = audioLevel.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 90, easing = LinearEasing),
-        label = "wave_level",
+        animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+        label = "orb_level",
     )
-    val transition = rememberInfiniteTransition(label = "wave_time")
-    val time by transition.animateFloat(
+    val transition = rememberInfiniteTransition(label = "orb_motion")
+    val pulse by transition.animateFloat(
         initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            animation = tween(durationMillis = 2000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "wave_phase",
+        label = "orb_pulse",
+    )
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "orb_rotation",
     )
 
-    Canvas(
+    val primaryColor = when (phase) {
+        VoicePhase.LISTENING -> VoiceSkin.Listening
+        VoicePhase.THINKING -> VoiceSkin.Violet
+        VoicePhase.SPEAKING -> VoiceSkin.Speaking
+        VoicePhase.ERROR -> VoiceSkin.Error
+        VoicePhase.IDLE -> VoiceSkin.Idle
+    }
+    val secondaryColor = when (phase) {
+        VoicePhase.LISTENING -> VoiceSkin.Violet
+        VoicePhase.THINKING -> VoiceSkin.Thinking
+        VoicePhase.SPEAKING -> VoiceSkin.Listening
+        VoicePhase.ERROR -> VoiceSkin.Error.copy(alpha = 0.6f)
+        VoicePhase.IDLE -> VoiceSkin.Listening.copy(alpha = 0.45f)
+    }
+
+    Box(
         modifier = modifier
-            .height(64.dp)
+            .height(148.dp)
             .semantics { contentDescription = phase.name },
+        contentAlignment = Alignment.Center,
     ) {
-        val barCount = 29
-        val gap = size.width / (barCount * 3.4f)
-        val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(1f)
-        val centerY = size.height / 2f
+        Canvas(modifier = Modifier.size(148.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val baseRadius = size.minDimension * 0.24f
+            val breath = sin(pulse * 2f * PI.toFloat()) * 0.5f + 0.5f
 
-        if (barWidth <= 0f) return@Canvas
-
-        for (index in 0 until barCount) {
-            val t = index / (barCount - 1).toFloat()
-            // Taper towards the edges so the bar reads as one shape.
-            val taper = (1f - abs(t - 0.5f) * 2f).coerceIn(0.18f, 1f)
-            val wave = (sin(t * 5f * PI.toFloat() + time) * 0.5f + 0.5f)
-            val flow = (sin(t * 3f * PI.toFloat() - time) * 0.5f + 0.5f)
-
-            val drive = when (phase) {
-                VoicePhase.LISTENING -> 0.22f + 0.78f * level
-                VoicePhase.SPEAKING -> 0.30f + 0.70f * level
-                VoicePhase.THINKING -> 0.28f + 0.14f * flow
-                VoicePhase.ERROR -> 0.20f
-                VoicePhase.IDLE -> 0.12f
+            val dynamicBoost = when (phase) {
+                VoicePhase.LISTENING -> 0.15f + 0.85f * level
+                VoicePhase.SPEAKING -> 0.25f + 0.75f * (0.4f * breath + 0.6f * level)
+                VoicePhase.THINKING -> 0.35f + 0.20f * breath
+                VoicePhase.ERROR -> 0.15f
+                VoicePhase.IDLE -> 0.10f + 0.12f * breath
             }
 
-            val shape = when (phase) {
-                VoicePhase.THINKING -> flow
-                VoicePhase.IDLE, VoicePhase.ERROR -> 0.55f
-                else -> wave
+            // Outer fluid halo rings
+            val ringCount = 3
+            for (i in 0 until ringCount) {
+                val wavePhase = (pulse + i / ringCount.toFloat()) % 1f
+                val ringRadius = baseRadius * (1.25f + wavePhase * (0.85f + 0.45f * dynamicBoost))
+                val ringAlpha = ((1f - wavePhase) * (0.35f + 0.30f * dynamicBoost)).coerceIn(0f, 0.65f)
+                val ringColor = if (i % 2 == 0) primaryColor else secondaryColor
+                drawCircle(
+                    color = ringColor.copy(alpha = ringAlpha),
+                    radius = ringRadius,
+                    center = center,
+                    style = Stroke(width = (2.2f - i * 0.4f).dp.toPx()),
+                )
             }
 
-            val halfHeight = size.height * 0.46f * drive * (0.35f + 0.65f * shape) * taper
-            val x = index * (barWidth + gap)
-            val alpha = (0.30f + 0.60f * drive * taper).coerceIn(0.15f, 0.95f)
+            // Nebula shimmer arc for Thinking / Speaking
+            if (phase == VoicePhase.THINKING || phase == VoicePhase.SPEAKING) {
+                val arcRadius = baseRadius * 1.38f
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            primaryColor.copy(alpha = 0.85f),
+                            secondaryColor.copy(alpha = 0.85f),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                    ),
+                    startAngle = rotation,
+                    sweepAngle = 210f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
+                    size = androidx.compose.ui.geometry.Size(arcRadius * 2f, arcRadius * 2f),
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
 
-            drawRoundRect(
-                color = accent.copy(alpha = alpha),
-                topLeft = Offset(x, centerY - halfHeight),
-                size = Size(barWidth, halfHeight * 2f),
-                cornerRadius = CornerRadius(barWidth / 2f),
+            // Soft radial glow behind the core orb
+            val glowRadius = baseRadius * (1.55f + 0.35f * dynamicBoost)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        primaryColor.copy(alpha = 0.45f),
+                        secondaryColor.copy(alpha = 0.18f),
+                        Color.Transparent,
+                    ),
+                    center = center,
+                    radius = glowRadius,
+                ),
+                radius = glowRadius,
+                center = center,
+            )
+
+            // Core luminous orb
+            val coreRadius = baseRadius * (0.92f + 0.22f * dynamicBoost)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.92f),
+                        primaryColor,
+                        secondaryColor,
+                    ),
+                    center = Offset(center.x - coreRadius * 0.25f, center.y - coreRadius * 0.25f),
+                    radius = coreRadius * 1.4f,
+                ),
+                radius = coreRadius,
+                center = center,
             )
         }
     }
 }
 
-/** Small language switch: Auto, AR, TR, EN. */
+/** Segmented language pill: [Auto | AR | TR | EN]. */
 @Composable
 fun VoiceLanguageBar(
     selectedTag: String?,
@@ -190,37 +258,39 @@ fun VoiceLanguageBar(
     val turkish = stringResource(R.string.voice_language_tr)
     val english = stringResource(R.string.voice_language_en)
     val selectedBase = normalizeLanguageBase(selectedTag)
-    val accent = VoiceSkin.Listening
 
-    Row(
+    Surface(
         modifier = modifier.semantics { contentDescription = auto },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        shape = RoundedCornerShape(50),
+        color = VoiceSkin.BackgroundTop,
+        border = BorderStroke(1.dp, VoiceSkin.Border),
     ) {
-        LanguagePill(
-            label = auto,
-            selected = selectedBase == null,
-            accent = accent,
-            onClick = { onSelect(null) },
-        )
-        LanguagePill(
-            label = arabic,
-            selected = selectedBase == "ar",
-            accent = accent,
-            onClick = { onSelect("ar-SA") },
-        )
-        LanguagePill(
-            label = turkish,
-            selected = selectedBase == "tr",
-            accent = accent,
-            onClick = { onSelect("tr-TR") },
-        )
-        LanguagePill(
-            label = english,
-            selected = selectedBase == "en",
-            accent = accent,
-            onClick = { onSelect("en-US") },
-        )
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SegmentedLanguageOption(
+                label = auto,
+                selected = selectedBase == null,
+                onClick = { onSelect(null) },
+            )
+            SegmentedLanguageOption(
+                label = arabic,
+                selected = selectedBase == "ar",
+                onClick = { onSelect("ar-SA") },
+            )
+            SegmentedLanguageOption(
+                label = turkish,
+                selected = selectedBase == "tr",
+                onClick = { onSelect("tr-TR") },
+            )
+            SegmentedLanguageOption(
+                label = english,
+                selected = selectedBase == "en",
+                onClick = { onSelect("en-US") },
+            )
+        }
     }
 }
 
@@ -232,17 +302,17 @@ fun normalizeLanguageBase(tag: String?): String? {
 }
 
 @Composable
-private fun LanguagePill(
+private fun SegmentedLanguageOption(
     label: String,
     selected: Boolean,
-    accent: Color,
     onClick: () -> Unit,
 ) {
+    val accent = VoiceSkin.Listening
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
-        color = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
-        border = BorderStroke(1.dp, if (selected) accent else VoiceSkin.Border),
+        color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.85f)) else null,
         modifier = Modifier.semantics {
             role = Role.Button
             contentDescription = label
@@ -250,20 +320,60 @@ private fun LanguagePill(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) accent else VoiceSkin.Secondary,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) VoiceSkin.OnSurface else VoiceSkin.Secondary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
 }
 
+@Composable
+private fun LoopTogglePill(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val label = stringResource(R.string.voice_loop)
+    val accent = VoiceSkin.LoopEmerald
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (enabled) accent.copy(alpha = 0.18f) else VoiceSkin.BackgroundTop,
+        border = BorderStroke(
+            1.dp,
+            if (enabled) accent.copy(alpha = 0.85f) else VoiceSkin.Border,
+        ),
+        modifier = Modifier.semantics {
+            role = Role.Button
+            contentDescription = label
+        },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Repeat,
+                contentDescription = null,
+                tint = if (enabled) accent else VoiceSkin.Secondary,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (enabled) FontWeight.Bold else FontWeight.Medium,
+                color = if (enabled) accent else VoiceSkin.Secondary,
+            )
+        }
+    }
+}
+
 /**
- * The dark Voice Mode card.
+ * Obsidian AI Voice Mode card.
  *
- * It holds the language switch, the living waveform, the live text of both
- * sides of the talk and three simple controls. It draws on its own dark
- * surface with a 1 dp border, so it needs no bright background behind it.
+ * Used both inside ChatActivity ([VoiceModeOverlay]) and above the home screen
+ * ([OpenClawSession]).
  */
 @Composable
 fun VoiceModeCard(
@@ -294,107 +404,133 @@ fun VoiceModeCard(
         }
     }
 
+    val cardShape = RoundedCornerShape(28.dp)
+    val luminousBorder = Brush.linearGradient(
+        colors = listOf(
+            VoiceSkin.Listening.copy(alpha = 0.35f),
+            VoiceSkin.Violet.copy(alpha = 0.35f),
+        ),
+    )
+
     Surface(
         modifier = modifier,
-        color = VoiceSkin.Surface,
-        shape = RoundedCornerShape(28.dp),
-        border = BorderStroke(1.dp, VoiceSkin.Border),
-        shadowElevation = 10.dp,
+        color = Color.Transparent,
+        shape = cardShape,
+        border = BorderStroke(1.dp, luminousBorder),
+        shadowElevation = 16.dp,
         tonalElevation = 0.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            modifier = Modifier
+                .clip(cardShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            VoiceSkin.BackgroundTop,
+                            VoiceSkin.BackgroundBottom,
+                        ),
+                    ),
+                )
+                .padding(horizontal = 18.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // Top Control Bar: [Auto | AR | TR | EN] + [Loop]
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.voice_mode_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = VoiceSkin.Secondary,
+                VoiceLanguageBar(
+                    selectedTag = languageTag,
+                    onSelect = onLanguageSelected,
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VoiceLanguageBar(
-                        selectedTag = languageTag,
-                        onSelect = onLanguageSelected,
-                    )
-                    LanguagePill(
-                        label = stringResource(R.string.voice_loop),
-                        selected = continuousVoiceLoop,
-                        accent = VoiceSkin.Listening,
-                        onClick = onToggleContinuousLoop,
-                    )
-                }
+                LoopTogglePill(
+                    enabled = continuousVoiceLoop,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleContinuousLoop()
+                    },
+                )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            LivingWaveformBar(
+            // Animated AI Orb
+            AnimatedAiOrb(
                 phase = phase,
                 audioLevel = audioLevel,
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
-
             Text(
                 text = phaseLabel(phase),
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = accent,
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
+            // Live Transcript Glass Card
             val liveText = partialText.ifBlank { userText }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 96.dp, max = 280.dp)
-                    .verticalScroll(transcript),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = VoiceSkin.GlassSurface.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, VoiceSkin.Border),
             ) {
-                if (liveText.isNotBlank()) {
-                    Text(
-                        text = liveText,
-                        fontSize = 20.sp,
-                        lineHeight = 28.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = VoiceSkin.OnSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp, max = 240.dp)
+                        .verticalScroll(transcript)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    if (liveText.isNotBlank()) {
+                        val userDir = directionForText(liveText)
+                        CompositionLocalProvider(LocalLayoutDirection provides userDir) {
+                            Text(
+                                text = liveText,
+                                fontSize = 19.sp,
+                                lineHeight = 27.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = VoiceSkin.OnSurface,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
 
-                if (assistantText.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = assistantText,
-                        fontSize = 16.sp,
-                        lineHeight = 24.sp,
-                        color = VoiceSkin.Secondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                    if (assistantText.isNotBlank()) {
+                        if (liveText.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+                        val assistantDir = directionForText(assistantText)
+                        CompositionLocalProvider(LocalLayoutDirection provides assistantDir) {
+                            Text(
+                                text = assistantText,
+                                fontSize = 15.sp,
+                                lineHeight = 23.sp,
+                                color = VoiceSkin.AssistantText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
 
-                if (liveText.isBlank() && assistantText.isBlank()) {
-                    Text(
-                        text = phaseHint(phase),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = VoiceSkin.Secondary,
-                        textAlign = TextAlign.Center,
-                    )
+                    if (liveText.isBlank() && assistantText.isBlank()) {
+                        Text(
+                            text = phaseHint(phase),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = VoiceSkin.Secondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
 
@@ -402,64 +538,135 @@ fun VoiceModeCard(
                 transcript.animateScrollTo(transcript.maxValue)
             }
 
+            // Sleek Error Card
             if (phase == VoicePhase.ERROR && !errorMessage.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VoiceSkin.Error,
-                    textAlign = TextAlign.Center,
-                )
-                TextButton(onClick = onRetry) {
-                    Text(
-                        text = stringResource(R.string.action_try_again),
-                        color = VoiceSkin.Listening,
-                    )
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = VoiceSkin.Error.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, VoiceSkin.Error.copy(alpha = 0.45f)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VoiceSkin.Error,
+                            textAlign = TextAlign.Center,
+                        )
+                        TextButton(onClick = onRetry) {
+                            Text(
+                                text = stringResource(R.string.action_try_again),
+                                color = VoiceSkin.Listening,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
+            // Bottom Action Dock: [Close (X)]  [Primary Mic / Stop]  [Mute / Stop Speaking]
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ControlButton(
-                    icon = if (micActive) Icons.Default.Mic else Icons.Default.MicOff,
-                    description = stringResource(
-                        if (micActive) R.string.voice_mute else R.string.voice_unmute
-                    ),
-                    accent = accent,
-                    onClick = onToggleMic,
-                )
-                Spacer(modifier = Modifier.width(14.dp))
-                ControlButton(
-                    icon = Icons.Default.Stop,
-                    description = stringResource(R.string.voice_stop_speaking),
-                    accent = accent,
-                    enabled = phase == VoicePhase.SPEAKING,
-                    onClick = onStopSpeaking,
-                )
-                Spacer(modifier = Modifier.width(14.dp))
-                ControlButton(
+                DockButton(
                     icon = Icons.Default.Close,
                     description = stringResource(R.string.voice_close),
                     accent = VoiceSkin.Secondary,
+                    size = 48.dp,
+                    iconSize = 22.dp,
                     onClick = onClose,
+                )
+
+                val primaryIsSpeaking = phase == VoicePhase.SPEAKING
+                val primaryIcon = when {
+                    primaryIsSpeaking -> Icons.Default.Stop
+                    micActive -> Icons.Default.Mic
+                    else -> Icons.Default.MicOff
+                }
+                val primaryDesc = when {
+                    primaryIsSpeaking -> stringResource(R.string.voice_stop_speaking)
+                    micActive -> stringResource(R.string.voice_mute)
+                    else -> stringResource(R.string.voice_unmute)
+                }
+                val primaryAccent = when {
+                    primaryIsSpeaking -> VoiceSkin.Speaking
+                    micActive -> VoiceSkin.Listening
+                    else -> VoiceSkin.Idle
+                }
+                DockButton(
+                    icon = primaryIcon,
+                    description = primaryDesc,
+                    accent = primaryAccent,
+                    size = 66.dp,
+                    iconSize = 28.dp,
+                    glowing = primaryIsSpeaking || (micActive && phase == VoicePhase.LISTENING),
+                    onClick = {
+                        if (primaryIsSpeaking) {
+                            onStopSpeaking()
+                        } else {
+                            onToggleMic()
+                        }
+                    },
+                )
+
+                val rightIsSpeaking = phase == VoicePhase.SPEAKING
+                DockButton(
+                    icon = if (rightIsSpeaking) {
+                        Icons.Default.VolumeOff
+                    } else if (micActive) {
+                        Icons.Default.MicOff
+                    } else {
+                        Icons.Default.Mic
+                    },
+                    description = if (rightIsSpeaking) {
+                        stringResource(R.string.voice_stop_speaking)
+                    } else if (micActive) {
+                        stringResource(R.string.voice_mute)
+                    } else {
+                        stringResource(R.string.voice_unmute)
+                    },
+                    accent = if (rightIsSpeaking) VoiceSkin.Speaking else if (!micActive) VoiceSkin.Error else VoiceSkin.Secondary,
+                    size = 48.dp,
+                    iconSize = 22.dp,
+                    onClick = {
+                        if (rightIsSpeaking) {
+                            onStopSpeaking()
+                        } else {
+                            onToggleMic()
+                        }
+                    },
                 )
             }
         }
     }
 }
 
+private fun directionForText(text: String): LayoutDirection {
+    return if (VoiceLanguage.detect(text) == VoiceLanguage.SpokenLanguage.ARABIC) {
+        LayoutDirection.Rtl
+    } else {
+        LayoutDirection.Ltr
+    }
+}
+
 @Composable
-private fun ControlButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun DockButton(
+    icon: ImageVector,
     description: String,
     accent: Color,
+    size: Dp,
+    iconSize: Dp,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    glowing: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     Surface(
@@ -469,26 +676,35 @@ private fun ControlButton(
         },
         enabled = enabled,
         shape = CircleShape,
-        color = if (enabled) accent.copy(alpha = 0.14f) else Color.Transparent,
+        color = when {
+            !enabled -> Color.Transparent
+            glowing -> accent.copy(alpha = 0.24f)
+            else -> VoiceSkin.GlassSurface
+        },
         border = BorderStroke(
-            1.dp,
-            if (enabled) accent.copy(alpha = 0.55f) else VoiceSkin.Border,
+            width = if (glowing) 1.5.dp else 1.dp,
+            color = when {
+                !enabled -> VoiceSkin.Border
+                glowing -> accent
+                else -> accent.copy(alpha = 0.45f)
+            },
         ),
+        shadowElevation = if (glowing) 10.dp else 0.dp,
         modifier = Modifier
-            .size(52.dp)
+            .size(size)
             .semantics {
                 role = Role.Button
                 contentDescription = description
             },
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (enabled) accent else VoiceSkin.Secondary.copy(alpha = 0.5f),
-            modifier = Modifier
-                .padding(14.dp)
-                .size(24.dp),
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) accent else VoiceSkin.Secondary.copy(alpha = 0.45f),
+                modifier = Modifier.size(iconSize),
+            )
+        }
     }
 }
 
