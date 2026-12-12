@@ -11,6 +11,9 @@
 - [L-006] لا تطبع نصوص كلام المستخدم (`SpeechResult`) أو روابط الإعداد الكاملة (`url` مع query params) في Logcat خارج `BuildConfig.DEBUG`.
 - [L-007] خزّن تدرجات وألوان `AnimatedAiOrb` عبر `remember` خارج دالة الرسم، واضبط اتجاه `RTL/LTR` لكل فقاعة محادثة في `ChatActivity` مثل `VoiceSurface`.
 
+- [L-008] احصر معماريات NDK في debug على `arm64-v8a` و`armeabi-v7a` افتراضياً (مع `-PBUILD_ALL_ABIS=true` عند الحاجة للمحاكيات) وفعّل `isShrinkResources = true` مع قواعد Kotlinx Serialization في `release`.
+- [L-009] أعلم `Hermes Agent` في الوضع الصوتي بقدرات `Mobile Bridge` المفعّلة وبوابات الموافقة عبر `BridgeContextSummary`، ولا تسمح لاختبار الصوت المحلي (`Offline Voice Test`) بإجراء أي اتصال شبكة.
+
 ## Log
 
 ### L-001 | 2026-12-12 | routing | verified | الاستخدام: 1 | آخر استخدام: 2026-12-12
@@ -54,3 +57,15 @@
 **السبب الجذري:** إنشاء قوائم الألوان و`Brush.sweepGradient` داخل `Canvas`، وعدم توحيد جميع مؤشرات `ChatActivity` مع لوحة `VoiceSkin`.
 **القاعدة:** خزّن تدرجات وقوائم ألوان `AnimatedAiOrb` عبر `remember`، واستخدم لوحة Obsidian AI (`0xFF0B0E14` / `0xFF131824` / `0xFF161C2B`) في كل الشاشات الصوتية والدردشة، واضبط `LocalLayoutDirection` لكل فقاعة رسالة حسب لغتها.
 **متى تنطبق:** أي تعديل على واجهات Compose في `VoiceSurface.kt` أو `VoiceModeOverlay.kt` أو `ChatActivity.kt`.
+
+### L-008 | 2026-12-12 | build | unverified | الاستخدام: 0 | آخر استخدام: -
+**الخطأ:** تضخم حجم ملف `standardDebug` APK إلى ~90.6 MB بسبب تضمين مكتبات C++ الأصلية لمعماريات المحاكيات (`x86` و`x86_64`) في الحزمة الافتراضية.
+**السبب الجذري:** عدم تقييد `abiFilters` في `app/build.gradle.kts` وعدم تفعيل `isShrinkResources = true` في `release`.
+**القاعدة:** احصر `abiFilters` في `debug` على `arm64-v8a` و`armeabi-v7a` ما لم يُمرر `-PBUILD_ALL_ABIS=true`، وفعّل `isMinifyEnabled = true` و`isShrinkResources = true` في `release` مع قواعد ProGuard لـ Vosk وKotlinx Serialization وOkHttp وCompose.
+**متى تنطبق:** أي تعديل على `app/build.gradle.kts` أو `app/proguard-rules.pro`.
+
+### L-009 | 2026-12-12 | bridge | unverified | الاستخدام: 0 | آخر استخدام: -
+**الخطأ:** عدم وعي `Hermes Agent` في الوضع الصوتي بقدرات `Mobile Bridge` المتاحة على الهاتف، وغياب أداة فحص صوتي محلي معزول عن الشبكة.
+**السبب الجذري:** إرسال رسالة المستخدم الصوتية فقط عبر `PrimaryBackendDispatcher` دون حقن ملخص `BridgeRegistry`، والاعتماد على اتصال الخادم لاختبار الميكروفون والنطق.
+**القاعدة:** مرّر ملخص `BridgeContextSummary` في `systemContext` لجلسات Hermes الصوتية عندما يكون `Mobile Bridge` مفعّلاً، واعزل اختبار الصوت المحلي في `SelfCheckActivity` عبر `VoiceSessionGuard` و`AndroidTTSProvider` بدون أي طلب شبكة.
+**متى تنطبق:** أي تطوير على مسار `Hermes` الصوتي أو شاشة التشخيص `SelfCheckActivity`.

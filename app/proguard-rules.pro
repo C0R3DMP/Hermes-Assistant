@@ -67,3 +67,24 @@
 -keep class com.openclaw.assistant.speech.OpenAIProvider { *; }
 -keep class com.openclaw.assistant.speech.OpenAIProvider$* { *; }
 -keep class com.openclaw.assistant.speech.AndroidTTSProvider { *; }
+
+# Kotlinx Serialization
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.openclaw.assistant.**$$serializer { *; }
+-keepclassmembers class com.openclaw.assistant.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.openclaw.assistant.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Jetpack Compose
+-dontwarn androidx.compose.**
+-keep class androidx.compose.runtime.** { *; }

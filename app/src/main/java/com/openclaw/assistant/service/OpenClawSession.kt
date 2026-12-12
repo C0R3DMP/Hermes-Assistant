@@ -702,6 +702,7 @@ class OpenClawSession(
                         backendId = voiceBackendId,
                         sessionId = settings.sessionId,
                         agentId = agentId,
+                        systemContext = com.openclaw.assistant.bridge.BridgeContextSummary.buildForVoiceSession(context),
                     )
                 } else {
                     null
@@ -928,6 +929,7 @@ class OpenClawSession(
                 backendId = backendId,
                 sessionId = settings.sessionId,
                 agentId = agentId,
+                systemContext = com.openclaw.assistant.bridge.BridgeContextSummary.buildForVoiceSession(context),
             )
         } catch (e: Throwable) {
             cancelWaitPhraseTimer(); cancelInitialFillerPhrase(); stopThinkingSound()

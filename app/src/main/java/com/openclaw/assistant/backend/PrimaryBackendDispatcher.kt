@@ -30,6 +30,7 @@ object PrimaryBackendDispatcher {
         backendId: String? = null,
         sessionId: String? = null,
         agentId: String? = null,
+        systemContext: String? = null,
     ): Reply? {
         val manager = BackendManager.getInstance(context)
         val backends = manager.backends.first()
@@ -40,7 +41,7 @@ object PrimaryBackendDispatcher {
         } ?: return null
         return when (target.type) {
             BackendType.HERMES_API_SERVER,
-            BackendType.OPENCLAW_HTTP -> sendViaAgentClient(context, target, userText, sessionId, agentId)
+            BackendType.OPENCLAW_HTTP -> sendViaAgentClient(context, target, userText, sessionId, agentId, systemContext)
             BackendType.OPENCLAW_GATEWAY -> sendViaGateway(context, target, userText)
         }
     }
@@ -50,7 +51,8 @@ object PrimaryBackendDispatcher {
         userText: String,
         sessionId: String? = null,
         agentId: String? = null,
-    ): Reply? = send(context, userText, backendId = null, sessionId = sessionId, agentId = agentId)
+        systemContext: String? = null,
+    ): Reply? = send(context, userText, backendId = null, sessionId = sessionId, agentId = agentId, systemContext = systemContext)
 
     /**
      * Backwards-compatible alias retained for older call sites during the
@@ -67,13 +69,20 @@ object PrimaryBackendDispatcher {
         userText: String,
         sessionId: String?,
         agentId: String?,
+        systemContext: String? = null,
     ): Reply {
         val client = AgentClientFactory.create(target)
         val collected = StringBuilder()
         val run = AgentDiagnostics.beginMessage(context, target, userText.length)
+        val outgoingMessages = buildList {
+            if (!systemContext.isNullOrBlank() && target.type == BackendType.HERMES_API_SERVER) {
+                add(AgentMessage.system(systemContext))
+            }
+            add(AgentMessage.user(userText))
+        }
         try {
             client.sendMessage(
-                messages = listOf(AgentMessage.user(userText)),
+                messages = outgoingMessages,
                 options = AgentSendOptions(
                     sessionId = sessionId,
                     stream = target.useStreaming,

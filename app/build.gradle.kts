@@ -79,10 +79,18 @@ android {
         }
     }
 
+    val buildAllAbis = providers.gradleProperty("BUILD_ALL_ABIS")
+        .orNull?.toBooleanStrictOrNull() ?: false
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
             isMinifyEnabled = false
+            if (!buildAllAbis) {
+                ndk {
+                    abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+                }
+            }
             // CI sets FIREBASE_ENABLED=false for fork PRs so the APK launches without a real API key.
             // Defaults to true for local development.
             val firebaseEnabled = System.getenv("FIREBASE_ENABLED")?.toBooleanStrictOrNull() ?: true
@@ -94,6 +102,7 @@ android {
         }
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             buildConfigField("boolean", "FIREBASE_ENABLED", "true")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

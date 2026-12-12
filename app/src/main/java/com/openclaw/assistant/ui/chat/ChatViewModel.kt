@@ -1614,12 +1614,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun trySendViaSelectedBackend(sessionId: String, text: String, agentId: String?): String? {
         val ctx = getApplication<Application>().applicationContext
         val overrideId = com.openclaw.assistant.ui.backend.ChatBackendTarget.selectedId.value
+        val voiceBridgeContext = if (lastInputWasVoice) {
+            com.openclaw.assistant.bridge.BridgeContextSummary.buildForVoiceSession(ctx)
+        } else {
+            null
+        }
         return com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
             context = ctx,
             userText = text,
             backendId = overrideId,
             sessionId = sessionId,
             agentId = agentId,
+            systemContext = voiceBridgeContext,
         )?.text
     }
 
@@ -1662,9 +1668,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             null
         }
+        val outgoingMessages = buildList {
+            if (lastInputWasVoice && target.type == BackendType.HERMES_API_SERVER) {
+                com.openclaw.assistant.bridge.BridgeContextSummary.buildForVoiceSession(ctx)?.let {
+                    add(AgentMessage.system(it))
+                }
+            }
+            add(AgentMessage.user(text))
+        }
         try {
             client.sendMessage(
-                messages = listOf(AgentMessage.user(text)),
+                messages = outgoingMessages,
                 options = AgentSendOptions(
                     sessionId = sessionId,
                     stream = target.useStreaming,
