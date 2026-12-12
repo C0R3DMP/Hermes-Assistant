@@ -1,7 +1,7 @@
 package com.openclaw.assistant.ui.voice
 
 import android.app.Application
-import androidx.test.core.app.ApplicationProvider
+import org.robolectric.RuntimeEnvironment
 import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.speech.VoiceLanguage
 import com.openclaw.assistant.ui.chat.ChatViewModel
@@ -19,7 +19,7 @@ class VoiceSessionHardeningTest {
 
     @Test
     fun chatViewModelInitializesContinuousLoopFromSettings() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
+        val app = RuntimeEnvironment.getApplication()
         val settings = SettingsRepository.getInstance(app)
         settings.continuousVoiceLoop = false
         settings.speechLanguage = "tr-TR"
@@ -35,7 +35,7 @@ class VoiceSessionHardeningTest {
 
     @Test
     fun setVoiceLanguageKeepsMicMutedWhenVoiceModeIsMuted() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
+        val app = RuntimeEnvironment.getApplication()
         val settings = SettingsRepository.getInstance(app)
         settings.speechLanguage = ""
 
