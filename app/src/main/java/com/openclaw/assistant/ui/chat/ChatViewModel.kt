@@ -87,6 +87,8 @@ data class ChatUiState(
     val voiceInputLevel: Float = 0f,
     /** True while Voice Mode is open, so the activity keeps the session alive. */
     val voiceModeActive: Boolean = false,
+    /** Listening language tag for Voice Mode. Empty means Auto. */
+    val voiceLanguage: String = "",
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -175,7 +177,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             android.content.IntentFilter("com.openclaw.assistant.ACTION_INTERRUPT_TTS"),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        _uiState.update { it.copy(isNodeChatMode = shouldUseNodeChatForCurrentTarget()) }
+        _uiState.update {
+            it.copy(
+                isNodeChatMode = shouldUseNodeChatForCurrentTarget(),
+                voiceLanguage = settings.speechLanguage,
+            )
+        }
         viewModelScope.launch {
             combine(
                 com.openclaw.assistant.backend.BackendRepository.getInstance(app).backends,
@@ -805,6 +812,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var streamingSpeechRequestId = 0L
     private var lastReplySpokenByStream = false
     private var listeningJob: kotlinx.coroutines.Job? = null
+    /** Language the recognizer detected for the last utterance, used as a TTS hint. */
+    @Volatile private var detectedInputLanguage: String? = null
 
     /** Chat request currently in flight, used by [cancelActiveRequest]. */
     private var activeChatJob: Job? = null
@@ -874,6 +883,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             is SpeechResult.RmsChanged -> {
                                 val level = ((result.rmsdB + 2f) / 10f).coerceIn(0f, 1f)
                                 _uiState.update { it.copy(voiceInputLevel = level) }
+                            }
+                            is SpeechResult.DetectedLanguage -> {
+                                // Use the spoken language as a hint for the reply voice.
+                                detectedInputLanguage = result.languageTag
                             }
                             is SpeechResult.Processing -> {
                                 _uiState.update { it.copy(isListening = false) }
@@ -955,6 +968,36 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Changes the listening language from the Voice Mode switch.
+     *
+     * The setting is saved and the capture restarts only while this Voice Mode
+     * session is still the current one, so a late restart can never wake the
+     * microphone of a closed session.
+     */
+    fun setVoiceLanguage(tag: String?) {
+        val normalized = tag?.trim()?.takeIf { it.isNotEmpty() } ?: ""
+        settings.speechLanguage = normalized
+        _uiState.update { it.copy(voiceLanguage = normalized) }
+
+        if (!voiceSession.isOpen) return
+        val token = voiceSession.currentToken() ?: return
+
+        // Release the microphone before the new language is applied.
+        lastInputWasVoice = false
+        listeningJob?.cancel()
+        listeningJob = null
+        runCatching { speechManager.destroy() }
+        _uiState.update { it.copy(isListening = false, partialText = "", voiceInputLevel = 0f) }
+
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(350)
+            if (!voiceSession.isOpen || !voiceSession.isCurrent(token)) return@launch
+            if (!_uiState.value.voiceModeActive) return@launch
+            startListeningInternal(initialDelayMs = 200L, forceRestart = true)
+        }
+    }
+
     fun stopListening() {
         lastInputWasVoice = false // User manually stopped
         listeningJob?.cancel()
@@ -968,7 +1011,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun setVoiceModeActive(active: Boolean) {
         if (active) {
             voiceSession.open()
-            _uiState.update { it.copy(voiceModeActive = true) }
+            _uiState.update {
+                it.copy(voiceModeActive = true, voiceLanguage = settings.speechLanguage)
+            }
             return
         }
 
@@ -1094,6 +1139,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun speakWithTTSManager(manager: TTSManager, text: String, requestId: Long): Boolean {
+        // The recognizer language is only a fallback for the reply voice.
+        manager.setLanguageHint(detectedInputLanguage)
         // Query the engine's actual max input length
         val engineMaxLen = com.openclaw.assistant.speech.TTSUtils.getMaxInputLength(null)
         // Further limit to 1000 for stability and consistent timeout behavior

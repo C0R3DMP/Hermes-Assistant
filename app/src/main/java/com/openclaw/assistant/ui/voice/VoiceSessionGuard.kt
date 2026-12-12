@@ -80,4 +80,12 @@ class VoiceSessionGuard {
     /** True when [token] belongs to the current generation. */
     @Synchronized
     fun isCurrent(token: Token?): Boolean = token == null || token.generation == generation
+
+    /**
+     * Token of the open session, or null when no session is open.
+     * A caller can hold it and later ask [isCurrent] before it acts, so work
+     * that started in an old session never reaches a new one.
+     */
+    @Synchronized
+    fun currentToken(): Token? = if (open) Token(generation) else null
 }

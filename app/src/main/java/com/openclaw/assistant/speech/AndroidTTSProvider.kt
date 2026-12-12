@@ -32,6 +32,9 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     private val audioManager =
         context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
     private var focusRequest: android.media.AudioFocusRequest? = null
+
+    /** Language that the recognizer detected for the current utterance. */
+    private var languageHint: String? = null
     
     init {
         initialize()
@@ -93,7 +96,9 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
     private fun setupVoice(text: String? = null) {
         val tts = this.tts ?: return
 
-        val fallbackTag = settings.speechLanguage.ifEmpty { null }
+        // A language that the user picked wins; the detected spoken language
+        // is only a hint when the setting is Auto.
+        val fallbackTag = settings.speechLanguage.ifEmpty { languageHint ?: "" }.ifEmpty { null }
         val locale = if (text.isNullOrBlank()) {
             fallbackTag?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
         } else {
@@ -158,6 +163,10 @@ class AndroidTTSProvider(private val context: Context) : TTSProvider {
         }
     }
     
+    override fun setLanguageHint(tag: String?) {
+        languageHint = tag?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     override suspend fun speak(text: String): Boolean {
         val maxLen = try {
             TextToSpeech.getMaxSpeechInputLength()

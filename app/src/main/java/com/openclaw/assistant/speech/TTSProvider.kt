@@ -47,6 +47,13 @@ interface TTSProvider {
      * Get configuration error message if not configured.
      */
     fun getConfigurationError(): String?
+
+    /**
+     * Hint for the voice of the next reply, usually the language that the
+     * recognizer detected (BCP-47). An empty or null value clears it.
+     * The hint is only used when the user did not pick a language.
+     */
+    fun setLanguageHint(tag: String?) {}
     
     /**
      * Speak with progress updates.

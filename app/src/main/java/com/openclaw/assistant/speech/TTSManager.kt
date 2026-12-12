@@ -71,6 +71,14 @@ class TTSManager(private val context: Context) {
     }
     
     /**
+     * Passes the detected spoken language to the active provider, so the reply
+     * voice matches the user when no language is set.
+     */
+    fun setLanguageHint(tag: String?) {
+        getCurrentProvider()?.setLanguageHint(tag)
+    }
+
+    /**
      * Speak the given text using the configured provider
      */
     suspend fun speak(text: String): Boolean {

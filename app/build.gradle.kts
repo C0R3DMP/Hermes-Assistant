@@ -268,3 +268,10 @@ dependencies {
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
 }
+
+// CI builds run without Firebase credentials. `-PFIREBASE_ENABLED=false`
+// turns off the Google Services task, which needs google-services.json.
+if (project.findProperty("FIREBASE_ENABLED")?.toString() == "false") {
+    tasks.matching { it.name.startsWith("process") && it.name.endsWith("GoogleServices") }
+        .configureEach { enabled = false }
+}

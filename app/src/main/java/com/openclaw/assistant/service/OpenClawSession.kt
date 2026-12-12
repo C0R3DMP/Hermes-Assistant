@@ -60,6 +60,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import com.openclaw.assistant.ui.theme.OpenClawAssistantTheme
+import com.openclaw.assistant.ui.voice.VoiceModeCard
+import com.openclaw.assistant.ui.voice.VoicePhase
 
 /**
  * Voice Interaction Session
@@ -110,6 +112,7 @@ class OpenClawSession(
     private var partialText = mutableStateOf("")
     private var errorMessage = mutableStateOf<String?>(null)
     private var audioLevel = mutableStateOf(0f) // Audio level for visualization
+    private var voiceLanguage = mutableStateOf("") // Listening language, empty = Auto
 
     private fun effectiveVoiceTarget(): String {
         return sessionArgs?.getString(OpenClawAssistantService.EXTRA_VOICE_TARGET)
@@ -213,12 +216,31 @@ class OpenClawSession(
                     partialText = partialText.value,
                     errorMessage = errorMessage.value,
                     audioLevel = audioLevel.value,
+                    languageTag = voiceLanguage.value,
+                    onLanguageSelected = { tag ->
+                        val next = tag?.trim()?.takeIf { it.isNotEmpty() } ?: ""
+                        val changed = next != voiceLanguage.value
+                        voiceLanguage.value = next
+                        settings.speechLanguage = next
+                        val current = currentState.value
+                        if (changed && (current == AssistantState.LISTENING ||
+                                current == AssistantState.PROCESSING)) {
+                            startListening()
+                        }
+                    },
+                    onToggleMic = {
+                        when (currentState.value) {
+                            AssistantState.LISTENING, AssistantState.PROCESSING -> stopVoiceListening()
+                            AssistantState.SPEAKING, AssistantState.PREPARING_SPEECH -> interruptAndListen()
+                            else -> startListening()
+                        }
+                    },
+                    onStopSpeaking = { stopSpeaking() },
                     onClose = {
                         isUserDismissed = true
                         finish()
                     },
-                    onRetry = { startListening() },
-                    onInterrupt = { interruptAndListen() }
+                    onRetry = { startListening() }
                 )
             }
         }
@@ -925,6 +947,30 @@ class OpenClawSession(
         }
     }
 
+    /** Stops the microphone and returns to idle without closing the session. */
+    private fun stopVoiceListening() {
+        listeningJob?.cancel()
+        listeningJob = null
+        speechManager.destroy()
+        if (currentState.value == AssistantState.LISTENING ||
+            currentState.value == AssistantState.PROCESSING) {
+            currentState.value = AssistantState.IDLE
+        }
+        releaseWakeLock()
+    }
+
+    /** Stops the reply voice and stays in the open session. */
+    private fun stopSpeaking() {
+        speakingJob?.cancel()
+        speakingJob = null
+        stopAuxiliarySpeech()
+        ttsManager.stop()
+        if (currentState.value == AssistantState.SPEAKING ||
+            currentState.value == AssistantState.PREPARING_SPEECH) {
+            currentState.value = AssistantState.IDLE
+        }
+    }
+
     private fun speakResponse(text: String) {
         Log.d(TAG, "speakResponse() called, text length=${text.length}")
         // Thinking sound continues until TTSState.Speaking is received
@@ -1085,6 +1131,9 @@ enum class AssistantState {
 
 /**
  * Assistant UI (Compose)
+ *
+ * The dark Voice Mode card above the home screen. It uses the same card as
+ * the in-app Voice Mode, so the look does not change between the two.
  */
 @Composable
 fun AssistantUI(
@@ -1094,171 +1143,46 @@ fun AssistantUI(
     partialText: String,
     errorMessage: String?,
     audioLevel: Float,
+    languageTag: String,
+    onLanguageSelected: (String?) -> Unit,
+    onToggleMic: () -> Unit,
+    onStopSpeaking: () -> Unit,
     onClose: () -> Unit,
     onRetry: () -> Unit,
-    onInterrupt: () -> Unit = {}
 ) {
+    val phase = when (state) {
+        AssistantState.LISTENING -> VoicePhase.LISTENING
+        AssistantState.PROCESSING, AssistantState.THINKING -> VoicePhase.THINKING
+        AssistantState.PREPARING_SPEECH, AssistantState.SPEAKING -> VoicePhase.SPEAKING
+        AssistantState.ERROR -> VoicePhase.ERROR
+        AssistantState.IDLE -> VoicePhase.IDLE
+    }
+    val level = ((audioLevel + 2f) / 10f).coerceIn(0f, 1f)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.7f))
+            .background(Color.Black.copy(alpha = 0.45f))
             .padding(16.dp),
-        contentAlignment = Alignment.BottomCenter
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        Column(
+        VoiceModeCard(
+            phase = phase,
+            languageTag = languageTag,
+            partialText = partialText,
+            userText = userQuery,
+            assistantText = displayText,
+            errorMessage = errorMessage,
+            audioLevel = level,
+            micActive = state == AssistantState.LISTENING,
+            onLanguageSelected = onLanguageSelected,
+            onToggleMic = onToggleMic,
+            onStopSpeaking = onStopSpeaking,
+            onRetry = onRetry,
+            onClose = onClose,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color.White)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Close button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                IconButton(onClick = onClose) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = stringResource(R.string.close),
-                        tint = Color.Gray
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Microphone icon
-            val infiniteTransition = rememberInfiniteTransition(label = "mic_pulse")
-            val baseScale by infiniteTransition.animateFloat(
-                initialValue = 1f,
-                targetValue = if (state == AssistantState.LISTENING) 1.1f else 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "base_scale"
-            )
-
-            // Audio level animation
-            // RMS dB usually ranges from roughly -2 (silence) to 10+ (loud speech).
-            // We map this to a scale factor.
-            // Shift -2 to 0: (level + 2)
-            // Divide by expected max roughly 12: ((level + 2) / 12)
-            // Clamp to 0..1 range just in case.
-            val normalizedLevel = ((audioLevel + 2f) / 10f).coerceIn(0f, 1f)
-            
-            // Scale increases up to 1.5x for loud sounds
-            val targetLevelScale = 1f + (normalizedLevel * 0.5f) 
-            
-            val animatedLevelScale by animateFloatAsState(
-                targetValue = if (state == AssistantState.LISTENING) targetLevelScale else 1f,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow), // Slightly faster response
-                label = "audio_level_scale"
-            )
-
-            // Combine breathing (baseScale) with voice reaction. 
-            // When speaking loudly, the voice reaction should dominate.
-            val finalScale = if (state == AssistantState.LISTENING) maxOf(baseScale, animatedLevelScale) else 1f
-
-            // Morphing sphere — audio-reactive blob that
-            // breathes / ripples / pulses by state. The mic icon floats above
-            // the sphere so the existing tap-to-interrupt affordance still
-            // works while the assistant is speaking.
-            Box(
-                modifier = Modifier
-                    .size(140.dp)
-                    .then(
-                        if (state == AssistantState.SPEAKING || state == AssistantState.PREPARING_SPEECH) {
-                            Modifier.clickable(
-                                onClickLabel = stringResource(R.string.interrupt_description),
-                                role = Role.Button
-                            ) { onInterrupt() }
-                        } else Modifier
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                com.openclaw.assistant.ui.voice.MorphingSphere(
-                    state = state,
-                    audioLevel = normalizedLevel,
-                )
-                Icon(
-                    imageVector = if (state == AssistantState.ERROR) Icons.Default.MicOff else Icons.Default.Mic,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(40.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Status text
-            Text(
-                text = when (state) {
-                    AssistantState.LISTENING -> stringResource(R.string.state_listening)
-                    AssistantState.PROCESSING -> stringResource(R.string.state_processing)
-                    AssistantState.THINKING -> stringResource(R.string.state_thinking)
-                    AssistantState.PREPARING_SPEECH -> stringResource(R.string.preparing_speech)
-                    AssistantState.SPEAKING -> stringResource(R.string.state_speaking)
-                    AssistantState.ERROR -> stringResource(R.string.state_error)
-                    else -> stringResource(R.string.state_ready)
-                },
-                fontSize = 14.sp,
-                color = Color.Gray
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Recognized text (partial results)
-            if (partialText.isNotBlank() && state == AssistantState.LISTENING) {
-                Text(
-                    text = partialText,
-                    fontSize = 16.sp,
-                    color = Color.Gray,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            // User Query (Final Result)
-            if (userQuery.isNotBlank()) {
-                Text(
-                    text = "$userQuery",
-                    fontSize = 16.sp,
-                    color = Color.DarkGray, // Slightly different color
-                    textAlign = TextAlign.Center,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-            }
-
-            // Main text
-            if (displayText.isNotBlank() && state != AssistantState.LISTENING) {
-                Text(
-                    text = displayText,
-                    fontSize = 18.sp,
-                    color = Color.Black,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-
-            // Error message
-            if (errorMessage != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = errorMessage,
-                    fontSize = 14.sp,
-                    color = Color.Red,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(onClick = onRetry) {
-                    Text(stringResource(R.string.action_try_again))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
+                .widthIn(max = 520.dp),
+        )
     }
 }

@@ -4,8 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -22,6 +22,17 @@ import kotlinx.coroutines.launch
  * Speech Recognition Manager
  */
 class SpeechRecognizerManager(private val context: Context) {
+
+    companion object {
+        /** Setting value that asks the recognizer to detect the spoken language. */
+        const val AUTO_LANGUAGE = "auto"
+
+        /** Languages the device recognizer may pick from in Auto mode. */
+        val AUTO_DETECT_LANGUAGES = arrayListOf("ar-SA", "tr-TR", "en-US")
+
+        /** API level that added language detection and language switch. */
+        const val LANGUAGE_DETECTION_API = 34
+    }
 
     private var recognizer: SpeechRecognizer? = null
     private var foregroundContextRef: WeakReference<Context>? = null
@@ -49,14 +60,26 @@ class SpeechRecognizerManager(private val context: Context) {
     }
 
     /**
-     * Start speech recognition and return results as a Flow
-     * If language is null, use system default
+     * Start speech recognition and return results as a Flow.
+     *
+     * A user-selected language ([language]) is sent to the recognizer as is.
+     * A null or blank language is Auto mode: on Android 14+ the recognizer
+     * detects Arabic, Turkish or English itself, so a Turkish sentence is not
+     * written with Arabic letters. Older devices keep the system default.
      */
     fun startListening(language: String? = null, silenceTimeoutMs: Long = 2500L): Flow<SpeechResult> = callbackFlow {
-        // Determine default language
-        val targetLanguage = language ?: Locale.getDefault().toLanguageTag()
-        
-        android.util.Log.e("SpeechRecognizerManager", "startListening called, language=$targetLanguage, isAvailable=${isAvailable()}")
+        val explicitLanguage = language
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals(AUTO_LANGUAGE, ignoreCase = true) }
+        val autoDetect = explicitLanguage == null && Build.VERSION.SDK_INT >= LANGUAGE_DETECTION_API
+        // No explicit language: use the device language as a hint where the
+        // platform has no language detection.
+        val targetLanguage = explicitLanguage ?: Locale.getDefault().toLanguageTag()
+
+        android.util.Log.e(
+            "SpeechRecognizerManager",
+            "startListening called, language=$targetLanguage, explicit=${explicitLanguage != null}, autoDetect=$autoDetect, isAvailable=${isAvailable()}"
+        )
 
         // Always destroy and recreate recognizer to avoid race condition
         // between awaitClose cancel() and new startListening()
@@ -86,7 +109,7 @@ class SpeechRecognizerManager(private val context: Context) {
         val currentRecognizer = recognizer!!
 
         android.util.Log.d("SpeechRecognizerManager", "Setting recognition listener on recognizer")
-        currentRecognizer.setRecognitionListener(object : RecognitionListener {
+        val events = object : RecognitionEvents {
             override fun onReadyForSpeech(params: Bundle?) {
                 android.util.Log.d("SpeechRecognizerManager", "onReadyForSpeech: recognizer is ready for input")
                 trySend(SpeechResult.Ready)
@@ -160,13 +183,37 @@ class SpeechRecognizerManager(private val context: Context) {
                 }
             }
 
+            /**
+             * Android 14+ reports the spoken language here when detection is
+             * enabled. The tag is used as a hint for the reply voice.
+             */
+            override fun onLanguageDetection(results: Bundle?) {
+                if (Build.VERSION.SDK_INT < LANGUAGE_DETECTION_API) return
+                val tag = results?.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+                android.util.Log.d("SpeechRecognizerManager", "onLanguageDetection: tag=$tag")
+                if (!tag.isNullOrBlank()) {
+                    trySend(SpeechResult.DetectedLanguage(tag))
+                }
+            }
+
             override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
+        }
+        currentRecognizer.setRecognitionListener(PlatformRecognitionListener(events))
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, targetLanguage)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, targetLanguage)
+            if (!autoDetect) {
+                // An explicit choice of the user is always honored.
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, targetLanguage)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, targetLanguage)
+            } else {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, AUTO_DETECT_LANGUAGES)
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                putExtra(
+                    RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
+                    RecognizerIntent.LANGUAGE_SWITCH_BALANCED
+                )
+            }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
@@ -231,6 +278,26 @@ class SpeechRecognizerManager(private val context: Context) {
 }
 
 /**
+ * Events of the platform recognizer.
+ *
+ * A Java bridge ([PlatformRecognitionListener]) forwards the platform
+ * callbacks to this interface, so language detection stays available on
+ * Android 14+.
+ */
+interface RecognitionEvents {
+    fun onReadyForSpeech(params: Bundle?)
+    fun onBeginningOfSpeech()
+    fun onRmsChanged(rmsdB: Float)
+    fun onBufferReceived(buffer: ByteArray?)
+    fun onEndOfSpeech()
+    fun onError(error: Int)
+    fun onResults(results: Bundle?)
+    fun onPartialResults(partialResults: Bundle?)
+    fun onLanguageDetection(results: Bundle?)
+    fun onEvent(eventType: Int, params: Bundle?)
+}
+
+/**
  * Speech recognition results
  */
 sealed class SpeechResult {
@@ -239,6 +306,9 @@ sealed class SpeechResult {
     object Processing : SpeechResult()
     data class RmsChanged(val rmsdB: Float) : SpeechResult()
     data class PartialResult(val text: String) : SpeechResult()
+
+    /** Language that the platform detected for the current utterance (BCP-47). */
+    data class DetectedLanguage(val languageTag: String) : SpeechResult()
     data class Result(
         val text: String,
         val confidence: Float,

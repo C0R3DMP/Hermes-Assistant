@@ -477,6 +477,13 @@
     <string name="voice_hint_thinking">The answer is on the way.</string>
     <string name="voice_hint_speaking">Tap the microphone to interrupt.</string>
     <string name="voice_hint_error">Check the backend, then tap the microphone to retry.</string>
+    <string name="voice_language_auto">Auto</string>
+    <string name="voice_language_ar">AR</string>
+    <string name="voice_language_tr">TR</string>
+    <string name="voice_language_en">EN</string>
+    <string name="voice_mute">Mute microphone</string>
+    <string name="voice_unmute">Unmute microphone</string>
+    <string name="voice_stop_speaking">Stop speaking</string>
 
     <!-- Filler Phrases & Barge-in -->
     <string name="filler_phrases">Filler Phrases</string>

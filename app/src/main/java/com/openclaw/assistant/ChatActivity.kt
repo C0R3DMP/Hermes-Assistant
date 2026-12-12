@@ -184,6 +184,7 @@ class ChatActivity : ComponentActivity() {
                     onStopSpeaking = { viewModel.stopSpeaking() },
                     onCancelRequest = { viewModel.cancelActiveRequest() },
                     onVoiceModeChanged = { viewModel.setVoiceModeActive(it) },
+                    onVoiceLanguageSelected = { viewModel.setVoiceLanguage(it) },
                     onInterruptAndListen = {
                         when {
                             !checkPermission() -> requestMicPermissionForListening()
@@ -334,7 +335,8 @@ fun ChatScreen(
     onAttachFiles: (List<PendingFileAttachment>) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     onCancelRequest: () -> Unit = {},
-    onVoiceModeChanged: (Boolean) -> Unit = {}
+    onVoiceModeChanged: (Boolean) -> Unit = {},
+    onVoiceLanguageSelected: (String?) -> Unit = {}
 ) {
     var inputText by rememberSaveable { mutableStateOf(initialText) }
     var voiceModeOpen by rememberSaveable { mutableStateOf(false) }
@@ -619,11 +621,12 @@ fun ChatScreen(
             assistantText = lastAssistantText,
             errorMessage = uiState.error,
             audioLevel = uiState.voiceInputLevel,
-            onMicClick = {
+            languageTag = uiState.voiceLanguage,
+            onLanguageSelected = onVoiceLanguageSelected,
+            onToggleMic = {
                 when {
-                    uiState.isSpeaking -> onInterruptAndListen()
                     uiState.isListening -> onStopListening()
-                    uiState.isThinking -> onCancelRequest()
+                    uiState.isSpeaking -> onInterruptAndListen()
                     else -> onStartListening()
                 }
             },
