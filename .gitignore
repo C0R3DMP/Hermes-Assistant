@@ -6,6 +6,9 @@ build/
 firebase-debug.log
 
 *.keystore
+*.env
+.env
+.env.*
 **/google-services.json
 
 # VOICEVOX model files (large binary, downloaded at runtime)
