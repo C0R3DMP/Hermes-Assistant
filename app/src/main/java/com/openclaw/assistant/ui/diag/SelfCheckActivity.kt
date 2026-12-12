@@ -183,6 +183,7 @@ private fun SelfCheckScreen() {
 
         listeningJob = scope.launch {
             var completed = false
+            var recognizerLangHint: String? = null
             try {
                 speechManager.startListening(language = langParam).collect { result ->
                     if (!sandboxController.isTokenActive(token)) return@collect
@@ -190,16 +191,19 @@ private fun SelfCheckScreen() {
                         is SpeechResult.Ready -> {
                             sandboxStatus = "Speak now (offline/on-device test)..."
                         }
-                        is SpeechResult.Partial -> {
+                        is SpeechResult.PartialResult -> {
                             sandboxPartial = result.text
                         }
-                        is SpeechResult.Results -> {
+                        is SpeechResult.DetectedLanguage -> {
+                            recognizerLangHint = result.languageTag
+                        }
+                        is SpeechResult.Result -> {
                             completed = true
                             sandboxPartial = ""
                             sandboxTranscript = result.text
                             val detected = VoiceLanguage.detect(result.text)
                             val effectiveTag = detected.bcp47
-                                ?: result.detectedLanguage
+                                ?: recognizerLangHint
                                 ?: langParam
                                 ?: "default"
                             sandboxDetectedLang = "${detected.name} ($effectiveTag)"
@@ -208,7 +212,7 @@ private fun SelfCheckScreen() {
                             val loopResult = sandboxController.handleTranscriptAndSpeak(
                                 token = token,
                                 transcript = result.text,
-                                recognizerLanguageHint = result.detectedLanguage,
+                                recognizerLanguageHint = recognizerLangHint,
                                 selectedLanguage = langParam,
                             )
                             if (loopResult != null && sandboxController.isTokenActive(token)) {
