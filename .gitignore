@@ -27,3 +27,4 @@ AGENTS.md
 artifacts/
 artifacts-current.png
 __pycache__/
+*.zip
