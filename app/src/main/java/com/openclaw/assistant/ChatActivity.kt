@@ -185,6 +185,15 @@ class ChatActivity : ComponentActivity() {
                     onCancelRequest = { viewModel.cancelActiveRequest() },
                     onVoiceModeChanged = { viewModel.setVoiceModeActive(it) },
                     onVoiceLanguageSelected = { viewModel.setVoiceLanguage(it) },
+                    onToggleContinuousLoop = { viewModel.toggleContinuousVoiceLoop() },
+                    onMuteVoiceMic = { viewModel.muteVoiceMic() },
+                    onUnmuteVoiceMic = {
+                        when {
+                            !checkPermission() -> requestMicPermissionForListening()
+                            isMicPrivacyBlocked() -> showMicPrivacyDialog()
+                            else -> viewModel.unmuteVoiceMic()
+                        }
+                    },
                     onInterruptAndListen = {
                         when {
                             !checkPermission() -> requestMicPermissionForListening()
@@ -336,7 +345,10 @@ fun ChatScreen(
     onRemoveAttachment: (String) -> Unit = {},
     onCancelRequest: () -> Unit = {},
     onVoiceModeChanged: (Boolean) -> Unit = {},
-    onVoiceLanguageSelected: (String?) -> Unit = {}
+    onVoiceLanguageSelected: (String?) -> Unit = {},
+    onToggleContinuousLoop: () -> Unit = {},
+    onMuteVoiceMic: () -> Unit = {},
+    onUnmuteVoiceMic: () -> Unit = {}
 ) {
     var inputText by rememberSaveable { mutableStateOf(initialText) }
     var voiceModeOpen by rememberSaveable { mutableStateOf(false) }
@@ -622,12 +634,19 @@ fun ChatScreen(
             errorMessage = uiState.error,
             audioLevel = uiState.voiceInputLevel,
             languageTag = uiState.voiceLanguage,
+            continuousVoiceLoop = uiState.continuousVoiceLoop,
+            isMicMuted = uiState.isVoiceMicMuted,
             onLanguageSelected = onVoiceLanguageSelected,
+            onToggleContinuousLoop = onToggleContinuousLoop,
             onToggleMic = {
-                when {
-                    uiState.isListening -> onStopListening()
-                    uiState.isSpeaking -> onInterruptAndListen()
-                    else -> onStartListening()
+                if (!uiState.isVoiceMicMuted) {
+                    if (uiState.isSpeaking || uiState.isPreparingSpeech) {
+                        onInterruptAndListen()
+                    } else {
+                        onMuteVoiceMic()
+                    }
+                } else {
+                    onUnmuteVoiceMic()
                 }
             },
             onStopSpeaking = onStopSpeaking,

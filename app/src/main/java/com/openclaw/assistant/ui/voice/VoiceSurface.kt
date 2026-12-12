@@ -9,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -274,6 +277,8 @@ fun VoiceModeCard(
     micActive: Boolean,
     onLanguageSelected: (String?) -> Unit,
     onToggleMic: () -> Unit,
+    continuousVoiceLoop: Boolean = true,
+    onToggleContinuousLoop: () -> Unit = {},
     onStopSpeaking: () -> Unit,
     onRetry: () -> Unit,
     onClose: () -> Unit,
@@ -281,6 +286,13 @@ fun VoiceModeCard(
 ) {
     val accent = phaseAccent(phase)
     val transcript = rememberScrollState()
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(phase) {
+        if (phase == VoicePhase.LISTENING) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     Surface(
         modifier = modifier,
@@ -304,11 +316,25 @@ fun VoiceModeCard(
                     fontWeight = FontWeight.SemiBold,
                     color = VoiceSkin.Secondary,
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                VoiceLanguageBar(
-                    selectedTag = languageTag,
-                    onSelect = onLanguageSelected,
-                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    VoiceLanguageBar(
+                        selectedTag = languageTag,
+                        onSelect = onLanguageSelected,
+                    )
+                    LanguagePill(
+                        label = stringResource(R.string.voice_loop),
+                        selected = continuousVoiceLoop,
+                        accent = VoiceSkin.Listening,
+                        onClick = onToggleContinuousLoop,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -435,8 +461,12 @@ private fun ControlButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
+    val haptic = LocalHapticFeedback.current
     Surface(
-        onClick = onClick,
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
         enabled = enabled,
         shape = CircleShape,
         color = if (enabled) accent.copy(alpha = 0.14f) else Color.Transparent,

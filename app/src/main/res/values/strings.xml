@@ -481,6 +481,7 @@
     <string name="voice_language_ar">AR</string>
     <string name="voice_language_tr">TR</string>
     <string name="voice_language_en">EN</string>
+    <string name="voice_loop">Loop</string>
     <string name="voice_mute">Mute microphone</string>
     <string name="voice_unmute">Unmute microphone</string>
     <string name="voice_stop_speaking">Stop speaking</string>

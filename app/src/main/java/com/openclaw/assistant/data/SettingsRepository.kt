@@ -182,7 +182,21 @@ class SettingsRepository(context: Context) {
     // Continuous mode
     var continuousMode: Boolean
         get() = prefs.getBoolean(KEY_CONTINUOUS_MODE, true)
-        set(value) = prefs.edit().putBoolean(KEY_CONTINUOUS_MODE, value).apply()
+        set(value) {
+            prefs.edit()
+                .putBoolean(KEY_CONTINUOUS_MODE, value)
+                .putBoolean(KEY_CONTINUOUS_VOICE_LOOP, value)
+                .apply()
+        }
+
+    var continuousVoiceLoop: Boolean
+        get() = prefs.getBoolean(KEY_CONTINUOUS_VOICE_LOOP, continuousMode)
+        set(value) {
+            prefs.edit()
+                .putBoolean(KEY_CONTINUOUS_VOICE_LOOP, value)
+                .putBoolean(KEY_CONTINUOUS_MODE, value)
+                .apply()
+        }
 
     // Resume Latest Session
     var resumeLatestSession: Boolean
@@ -419,6 +433,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_MEDIA_BUTTON_ENABLED = "media_button_enabled"
         private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
         private const val KEY_SPEECH_LANGUAGE = "speech_language"
+        private const val KEY_CONTINUOUS_VOICE_LOOP = "continuous_voice_loop"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_HAS_COMPLETED_SETUP = "has_completed_setup"
         

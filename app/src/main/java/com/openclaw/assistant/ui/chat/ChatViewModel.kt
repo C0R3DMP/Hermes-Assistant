@@ -28,6 +28,7 @@ import com.openclaw.assistant.speech.TTSState
 import com.openclaw.assistant.speech.VoiceCue
 import com.openclaw.assistant.speech.VoiceCuePlayer
 import com.openclaw.assistant.speech.StreamingSpeechCoordinator
+import com.openclaw.assistant.ui.voice.ContinuousVoicePolicy
 import com.openclaw.assistant.ui.voice.VoiceSessionGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -89,6 +90,10 @@ data class ChatUiState(
     val voiceModeActive: Boolean = false,
     /** Listening language tag for Voice Mode. Empty means Auto. */
     val voiceLanguage: String = "",
+    /** Hands-free continuous voice loop enabled for Voice Mode. */
+    val continuousVoiceLoop: Boolean = true,
+    /** True when the user muted the microphone inside Voice Mode. */
+    val isVoiceMicMuted: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -765,13 +770,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopAuxiliarySpeech()
+        val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
         if (settings.ttsEnabled) {
             if (alreadySpoken) {
                 // The reply was read while it streamed; do not play it again.
-                if (lastInputWasVoice && settings.continuousMode) {
+                if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                        isMuted = _uiState.value.isVoiceMicMuted,
+                        sessionOpen = voiceSession.isOpen,
+                        isCurrentToken = voiceSession.isCurrent(sessionToken),
+                        lastInputWasVoice = lastInputWasVoice,
+                    )
+                ) {
                     viewModelScope.launch {
-                        delay(500)
-                        startListening()
+                        delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+                        if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                                continuousVoiceLoop = settings.continuousVoiceLoop,
+                                isMuted = _uiState.value.isVoiceMicMuted,
+                                sessionOpen = voiceSession.isOpen,
+                                isCurrentToken = voiceSession.isCurrent(sessionToken),
+                                lastInputWasVoice = lastInputWasVoice,
+                            )
+                        ) {
+                            startListeningInternal(initialDelayMs = 0L, forceRestart = true)
+                        }
                     }
                 } else {
                     releaseWakeLock()
@@ -780,10 +802,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 speak(responseText)
             }
-        } else if (lastInputWasVoice && settings.continuousMode) {
+        } else if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                continuousVoiceLoop = settings.continuousVoiceLoop,
+                isMuted = _uiState.value.isVoiceMicMuted,
+                sessionOpen = voiceSession.isOpen,
+                isCurrentToken = voiceSession.isCurrent(sessionToken),
+                lastInputWasVoice = lastInputWasVoice,
+            )
+        ) {
             viewModelScope.launch {
-                delay(500)
-                startListening()
+                delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+                if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                        isMuted = _uiState.value.isVoiceMicMuted,
+                        sessionOpen = voiceSession.isOpen,
+                        isCurrentToken = voiceSession.isCurrent(sessionToken),
+                        lastInputWasVoice = lastInputWasVoice,
+                    )
+                ) {
+                    startListeningInternal(initialDelayMs = 0L, forceRestart = true)
+                }
             }
         }
     }
@@ -843,7 +881,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         lastInputWasVoice = true // Mark as voice input
         listeningJob?.cancel()
-        _uiState.update { it.copy(isListening = false, partialText = "", error = null) }
+        _uiState.update { it.copy(isListening = false, isVoiceMicMuted = false, partialText = "", error = null) }
 
         // Stop TTS if speaking
         ttsManager?.stop()
@@ -927,6 +965,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     _uiState.update { it.copy(isListening = false, partialText = "") }
                                     speechManager.destroy()
                                     delay(500)
+                                } else if (ContinuousVoicePolicy.isGracefulSilenceTimeout(
+                                        errorCode = result.code,
+                                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                                        isMuted = _uiState.value.isVoiceMicMuted,
+                                        sessionOpen = voiceSession.isOpen,
+                                    )
+                                ) {
+                                    Log.d(TAG, "Graceful silence timeout in continuous loop (code=${result.code}), restarting listening...")
+                                    _uiState.update { it.copy(isListening = false, error = null) }
+                                    speechManager.destroy()
+                                    delay(300)
                                 } else if (isTimeout && elapsed < settings.speechSilenceTimeout) {
                                     Log.d(TAG, "Speech timeout within ${settings.speechSilenceTimeout}ms window ($elapsed ms), retrying loop...")
                                     // Just fall through to next while iteration
@@ -1008,11 +1057,39 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Called by the chat screen when Voice Mode opens or closes. */
+    fun setContinuousVoiceLoop(enabled: Boolean) {
+        settings.continuousVoiceLoop = enabled
+        _uiState.update { it.copy(continuousVoiceLoop = enabled) }
+    }
+
+    fun toggleContinuousVoiceLoop() {
+        setContinuousVoiceLoop(!_uiState.value.continuousVoiceLoop)
+    }
+
+    fun muteVoiceMic() {
+        _uiState.update { it.copy(isVoiceMicMuted = true) }
+        stopListening()
+    }
+
+    fun unmuteVoiceMic() {
+        _uiState.update { it.copy(isVoiceMicMuted = false) }
+        if (_uiState.value.isSpeaking || _uiState.value.isPreparingSpeech) {
+            interruptAndListen()
+        } else {
+            startListening()
+        }
+    }
+
     fun setVoiceModeActive(active: Boolean) {
         if (active) {
             voiceSession.open()
             _uiState.update {
-                it.copy(voiceModeActive = true, voiceLanguage = settings.speechLanguage)
+                it.copy(
+                    voiceModeActive = true,
+                    voiceLanguage = settings.speechLanguage,
+                    continuousVoiceLoop = settings.continuousVoiceLoop,
+                    isVoiceMicMuted = false,
+                )
             }
             return
         }
@@ -1020,7 +1097,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Closing Voice Mode ends the session before anything else runs, so a
         // late reply, cue or queued sentence cannot reach the next session.
         val closeResult = voiceSession.close()
-        _uiState.update { it.copy(voiceModeActive = false, voiceInputLevel = 0f) }
+        _uiState.update { it.copy(voiceModeActive = false, isVoiceMicMuted = false, voiceInputLevel = 0f) }
 
         // Release the microphone and the recognizer.
         lastInputWasVoice = false
@@ -1098,15 +1175,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                // If it was a voice conversation and continuous mode is on, continue listening
-                if (success && lastInputWasVoice && settings.continuousMode) {
-                    // Explicit cleanup and wait for TTS to fully release audio focus
+                val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
+                if (success && ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                        isMuted = _uiState.value.isVoiceMicMuted,
+                        sessionOpen = voiceSession.isOpen,
+                        isCurrentToken = voiceSession.isCurrent(sessionToken),
+                        lastInputWasVoice = lastInputWasVoice,
+                    )
+                ) {
+                    // Explicit cleanup and wait briefly to avoid picking up TTS echo
                     speechManager.destroy()
-                    kotlinx.coroutines.delay(1000)
+                    kotlinx.coroutines.delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
 
-                    // Restart listening
+                    // Restart listening only if the guard and loop state still allow it
                     ensureCurrentSpeechRequest(requestId)
-                    startListening()
+                    if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                            continuousVoiceLoop = settings.continuousVoiceLoop,
+                            isMuted = _uiState.value.isVoiceMicMuted,
+                            sessionOpen = voiceSession.isOpen,
+                            isCurrentToken = voiceSession.isCurrent(sessionToken),
+                            lastInputWasVoice = lastInputWasVoice,
+                        )
+                    ) {
+                        startListeningInternal(initialDelayMs = 0L, forceRestart = true)
+                    }
                 } else {
                     // Conversation ended
                     releaseWakeLock()
@@ -1206,8 +1299,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopSpeaking() {
+        val resumeLoop = ContinuousVoicePolicy.shouldResumeListeningAfterStopSpeaking(
+            continuousVoiceLoop = settings.continuousVoiceLoop,
+            isMuted = _uiState.value.isVoiceMicMuted,
+            sessionOpen = voiceSession.isOpen,
+        )
         nextSpeechRequestId()
-        lastInputWasVoice = false // Stop loop if manually stopped
+        lastInputWasVoice = resumeLoop
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopThinkingSound()
@@ -1219,8 +1317,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         cancelStreamingSpeech()
         voiceCues.stop()
         _uiState.update { it.copy(isSpeaking = false, isPreparingSpeech = false) }
-        releaseWakeLock()
-        sendResumeBroadcast()
+        if (resumeLoop) {
+            startListeningInternal(initialDelayMs = INTERRUPT_LISTEN_DELAY_MS, forceRestart = true)
+        } else {
+            releaseWakeLock()
+            sendResumeBroadcast()
+        }
     }
 
     /**

@@ -60,6 +60,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import com.openclaw.assistant.ui.theme.OpenClawAssistantTheme
+import com.openclaw.assistant.ui.voice.ContinuousVoicePolicy
 import com.openclaw.assistant.ui.voice.VoiceModeCard
 import com.openclaw.assistant.ui.voice.VoicePhase
 
@@ -217,6 +218,8 @@ class OpenClawSession(
                     errorMessage = errorMessage.value,
                     audioLevel = audioLevel.value,
                     languageTag = voiceLanguage.value,
+                    continuousVoiceLoop = continuousVoiceLoop.value,
+                    isMicMuted = isVoiceMicMuted.value,
                     onLanguageSelected = { tag ->
                         val next = tag?.trim()?.takeIf { it.isNotEmpty() } ?: ""
                         val changed = next != voiceLanguage.value
@@ -228,11 +231,26 @@ class OpenClawSession(
                             startListening()
                         }
                     },
+                    onToggleContinuousLoop = {
+                        val next = !continuousVoiceLoop.value
+                        continuousVoiceLoop.value = next
+                        settings.continuousVoiceLoop = next
+                    },
                     onToggleMic = {
-                        when (currentState.value) {
-                            AssistantState.LISTENING, AssistantState.PROCESSING -> stopVoiceListening()
-                            AssistantState.SPEAKING, AssistantState.PREPARING_SPEECH -> interruptAndListen()
-                            else -> startListening()
+                        if (!isVoiceMicMuted.value) {
+                            if (currentState.value == AssistantState.SPEAKING ||
+                                currentState.value == AssistantState.PREPARING_SPEECH) {
+                                interruptAndListen()
+                            } else {
+                                isVoiceMicMuted.value = true
+                                stopVoiceListening()
+                            }
+                        } else {
+                            isVoiceMicMuted.value = false
+                            when (currentState.value) {
+                                AssistantState.SPEAKING, AssistantState.PREPARING_SPEECH -> interruptAndListen()
+                                else -> startListening()
+                            }
                         }
                     },
                     onStopSpeaking = { stopSpeaking() },
@@ -342,6 +360,8 @@ class OpenClawSession(
         // ユーザーが明示的に Close ボタンを押した場合は、音声状態に関わらず必ずクリーンアップ
         if (isUserDismissed) {
             isUserDismissed = false
+        isVoiceMicMuted.value = false
+        continuousVoiceLoop.value = settings.continuousVoiceLoop
             cleanupSession()
             return
         }
@@ -427,6 +447,8 @@ class OpenClawSession(
     private var listeningJob: Job? = null
     private var speakingJob: Job? = null
     private var isUserDismissed = false
+    private val isVoiceMicMuted = mutableStateOf(false)
+    private val continuousVoiceLoop = mutableStateOf(true)
 
     private fun startListening(initialDelayMs: Long = 50L) {
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
@@ -434,6 +456,7 @@ class OpenClawSession(
         acquireWakeLock()
         sendPauseBroadcast()
 
+        isVoiceMicMuted.value = false
         currentState.value = AssistantState.PROCESSING
         displayText.value = ""
         userQuery.value = ""
@@ -510,7 +533,17 @@ class OpenClawSession(
                                 val isTimeout = result.code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                                               result.code == SpeechRecognizer.ERROR_NO_MATCH
 
-                                if (isTimeout && settings.continuousMode && elapsed < 10000) {
+                                if (ContinuousVoicePolicy.isGracefulSilenceTimeout(
+                                        errorCode = result.code,
+                                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                                        isMuted = isVoiceMicMuted.value,
+                                        sessionOpen = !isUserDismissed,
+                                    )
+                                ) {
+                                    Log.d(TAG, "Graceful silence timeout in continuous loop (code=${result.code}), restarting listening...")
+                                    speechManager.destroy()
+                                    delay(300)
+                                } else if (isTimeout && settings.continuousMode && elapsed < 10000) {
                                     Log.d(TAG, "Speech timeout within 10s window ($elapsed ms), retrying...")
                                 } else if (
                                     result.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
@@ -912,10 +945,26 @@ class OpenClawSession(
         if (settings.ttsEnabled) {
             // Thinking sound continues until actual audio playback starts
             speakResponse(responseText)
-        } else if (settings.continuousMode) {
+        } else if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                continuousVoiceLoop = settings.continuousVoiceLoop,
+                isMuted = isVoiceMicMuted.value,
+                sessionOpen = !isUserDismissed,
+                isCurrentToken = true,
+                lastInputWasVoice = true,
+            )
+        ) {
             stopThinkingSound()
-            delay(500)
-            startListening()
+            delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+            if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                    continuousVoiceLoop = settings.continuousVoiceLoop,
+                    isMuted = isVoiceMicMuted.value,
+                    sessionOpen = !isUserDismissed,
+                    isCurrentToken = true,
+                    lastInputWasVoice = true,
+                )
+            ) {
+                startListening(initialDelayMs = 0L)
+            }
         } else {
             stopThinkingSound()
             // TTS disabled & continuous conversation OFF: Return to IDLE
@@ -959,13 +1008,21 @@ class OpenClawSession(
         releaseWakeLock()
     }
 
-    /** Stops the reply voice and stays in the open session. */
+    /** Stops the reply voice and resumes listening if continuous loop is active. */
     private fun stopSpeaking() {
+        val resumeLoop = ContinuousVoicePolicy.shouldResumeListeningAfterStopSpeaking(
+            continuousVoiceLoop = settings.continuousVoiceLoop,
+            isMuted = isVoiceMicMuted.value,
+            sessionOpen = !isUserDismissed,
+        )
+        ignoreNextTtsStop = true
         speakingJob?.cancel()
         speakingJob = null
         stopAuxiliarySpeech()
         ttsManager.stop()
-        if (currentState.value == AssistantState.SPEAKING ||
+        if (resumeLoop) {
+            interruptAndListen()
+        } else if (currentState.value == AssistantState.SPEAKING ||
             currentState.value == AssistantState.PREPARING_SPEECH) {
             currentState.value = AssistantState.IDLE
         }
@@ -1039,11 +1096,27 @@ class OpenClawSession(
                 }
 
                 if (success) {
-                    // After speech completion, if continuous conversation mode is enabled, start listening again
-                    if (settings.continuousMode) {
-                        Log.d(TAG, "TTS complete, continuous mode ON. Starting 2nd rally startListening() in 500ms")
-                        delay(500)
-                        startListening()
+                    // After speech completion, if continuous voice loop is enabled and unmuted, start listening again
+                    if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                            continuousVoiceLoop = settings.continuousVoiceLoop,
+                            isMuted = isVoiceMicMuted.value,
+                            sessionOpen = !isUserDismissed,
+                            isCurrentToken = true,
+                            lastInputWasVoice = true,
+                        )
+                    ) {
+                        Log.d(TAG, "TTS complete, continuous loop ON. Starting listening in 350ms")
+                        delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+                        if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                                continuousVoiceLoop = settings.continuousVoiceLoop,
+                                isMuted = isVoiceMicMuted.value,
+                                sessionOpen = !isUserDismissed,
+                                isCurrentToken = true,
+                                lastInputWasVoice = true,
+                            )
+                        ) {
+                            startListening(initialDelayMs = 0L)
+                        }
                     } else {
                         // If continuous conversation is OFF, end the session
                         currentState.value = AssistantState.IDLE
@@ -1144,7 +1217,10 @@ fun AssistantUI(
     errorMessage: String?,
     audioLevel: Float,
     languageTag: String,
+    continuousVoiceLoop: Boolean = true,
+    isMicMuted: Boolean = false,
     onLanguageSelected: (String?) -> Unit,
+    onToggleContinuousLoop: () -> Unit = {},
     onToggleMic: () -> Unit,
     onStopSpeaking: () -> Unit,
     onClose: () -> Unit,
@@ -1169,13 +1245,15 @@ fun AssistantUI(
         VoiceModeCard(
             phase = phase,
             languageTag = languageTag,
+            continuousVoiceLoop = continuousVoiceLoop,
             partialText = partialText,
             userText = userQuery,
             assistantText = displayText,
             errorMessage = errorMessage,
             audioLevel = level,
-            micActive = state == AssistantState.LISTENING,
+            micActive = !isMicMuted,
             onLanguageSelected = onLanguageSelected,
+            onToggleContinuousLoop = onToggleContinuousLoop,
             onToggleMic = onToggleMic,
             onStopSpeaking = onStopSpeaking,
             onRetry = onRetry,
