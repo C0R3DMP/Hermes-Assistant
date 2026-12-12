@@ -64,7 +64,10 @@ import com.openclaw.assistant.backend.AgentSendOptions
 import com.openclaw.assistant.backend.AgentBackendConfig
 import com.openclaw.assistant.backend.BackendRepository
 import com.openclaw.assistant.backend.BackendType
+import com.openclaw.assistant.backend.HermesApiServerClient
 import com.openclaw.assistant.backend.PrimaryBackendDispatcher
+import com.openclaw.assistant.backend.SetupProbeModelResolver
+import com.openclaw.assistant.backend.SetupProbeModelSource
 import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.ui.components.ConnectionState
 import com.openclaw.assistant.ui.components.PairingRequiredCard
@@ -1639,24 +1642,42 @@ private suspend fun sendSetupProbeMessage(
         BackendType.OPENCLAW_GATEWAY -> {
             PrimaryBackendDispatcher.send(context, prompt, backendId = target.id, sessionId = "agent-voice-setup-check")?.text.orEmpty()
         }
-        BackendType.HERMES_API_SERVER,
-        BackendType.OPENCLAW_HTTP -> {
-            val collected = StringBuilder()
-            AgentClientFactory.create(target).sendMessage(
-                messages = listOf(AgentMessage.user(prompt)),
-                options = AgentSendOptions(sessionId = "agent-voice-setup-check", stream = target.useStreaming),
-            ).collect { event ->
-                when (event) {
-                    is AgentEvent.TokenDelta -> collected.append(event.text)
-                    is AgentEvent.MessageDelta -> collected.append(event.text)
-                    is AgentEvent.Completed -> if (collected.isEmpty()) collected.append(event.finalText)
-                    is AgentEvent.Error -> throw RuntimeException(event.message, event.cause)
-                    else -> Unit
-                }
+        BackendType.HERMES_API_SERVER -> {
+            // Discover the model the server actually serves before the live
+            // probe. A stale/placeholder model (for example the free-tier
+            // `nous/welcome` id) would otherwise be forwarded verbatim and
+            // answer with HTTP 404.
+            val client = AgentClientFactory.create(target)
+            val probeModel = if (client is HermesApiServerClient) {
+                SetupProbeModelResolver.chooseModel(
+                    SetupProbeModelSource { client.listModels() },
+                    target.modelName,
+                )
+            } else {
+                target.modelName
             }
-            collected.toString()
+            val probeTarget = target.copy(modelName = probeModel)
+            sendProbeMessage(probeTarget, prompt)
+        }
+        BackendType.OPENCLAW_HTTP -> sendProbeMessage(target, prompt)
+    }
+}
+
+private suspend fun sendProbeMessage(target: AgentBackendConfig, prompt: String): String {
+    val collected = StringBuilder()
+    AgentClientFactory.create(target).sendMessage(
+        messages = listOf(AgentMessage.user(prompt)),
+        options = AgentSendOptions(sessionId = "agent-voice-setup-check", stream = target.useStreaming),
+    ).collect { event ->
+        when (event) {
+            is AgentEvent.TokenDelta -> collected.append(event.text)
+            is AgentEvent.MessageDelta -> collected.append(event.text)
+            is AgentEvent.Completed -> if (collected.isEmpty()) collected.append(event.finalText)
+            is AgentEvent.Error -> throw RuntimeException(event.message, event.cause)
+            else -> Unit
         }
     }
+    return collected.toString()
 }
 
 @Composable

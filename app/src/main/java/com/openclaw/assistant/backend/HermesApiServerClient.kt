@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -155,6 +156,39 @@ class HermesApiServerClient(
             return ConnectionTestResult(false, "HTTP ${root.code}")
         }
     }
+
+    /**
+     * Model ids advertised by the server's OpenAI-compatible `GET /v1/models`.
+     * Returns an empty list on any failure so setup can fall back cleanly.
+     */
+    suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
+        val endpoint = runCatching { resolveBaseUrl() }.getOrNull() ?: return@withContext emptyList()
+        try {
+            val req = authed(Request.Builder().url(HermesUrl.modelsUrl(endpoint)).get()).build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                parseModelIds(resp.body?.string().orEmpty())
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    internal fun parseModelIds(payload: String): List<String> = runCatching {
+        val root = json.parseToJsonElement(payload).jsonObject
+        val array = (root["data"] as? JsonArray)
+            ?: (root["models"] as? JsonArray)
+            ?: return emptyList()
+        array.mapNotNull { item ->
+            when (item) {
+                is JsonPrimitive -> item.contentOrNull
+                is JsonObject -> (item["id"] ?: item["model"] ?: item["name"])
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                else -> null
+            }
+        }.map(String::trim).filter(String::isNotEmpty)
+    }.getOrDefault(emptyList())
 
     override fun sendMessage(
         messages: List<AgentMessage>,
