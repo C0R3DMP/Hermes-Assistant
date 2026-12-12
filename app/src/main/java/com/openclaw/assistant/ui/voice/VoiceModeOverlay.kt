@@ -40,7 +40,7 @@ fun VoiceModeOverlay(
     onClose: () -> Unit,
 ) {
     Surface(
-        color = Color(0xFF0B0D10),
+        color = VoiceSkin.BackgroundTop,
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(
@@ -49,9 +49,9 @@ fun VoiceModeOverlay(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF0B0D10),
-                            Color(0xFF12151C),
-                            Color(0xFF0B0D10),
+                            VoiceSkin.BackgroundTop,
+                            VoiceSkin.BackgroundBottom,
+                            VoiceSkin.BackgroundTop,
                         ),
                     ),
                 )

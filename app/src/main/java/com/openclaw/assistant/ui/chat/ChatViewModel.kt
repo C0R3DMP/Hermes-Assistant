@@ -186,6 +186,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 isNodeChatMode = shouldUseNodeChatForCurrentTarget(),
                 voiceLanguage = settings.speechLanguage,
+                continuousVoiceLoop = settings.continuousVoiceLoop,
             )
         }
         viewModelScope.launch {
@@ -880,6 +881,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         acquireWakeLock()
 
         lastInputWasVoice = true // Mark as voice input
+        detectedInputLanguage = null
         listeningJob?.cancel()
         _uiState.update { it.copy(isListening = false, isVoiceMicMuted = false, partialText = "", error = null) }
 
@@ -890,19 +892,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         listeningJob = viewModelScope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
-            
-            // Wait for TTS resource release before starting mic
-            delay(initialDelayMs)
+
+            // Play listening cue before opening the mic so it does not trigger STT in Loop mode
+            if (lastInputWasVoice) {
+                voiceCues.play(VoiceCue.LISTENING)
+                delay(maxOf(initialDelayMs, 120L))
+            } else {
+                delay(initialDelayMs)
+            }
 
             var effectiveLanguage: String? = settings.speechLanguage.ifEmpty { null }
 
             try {
                 while (isActive && !hasActuallySpoken) {
-                    Log.e(TAG, "Starting speechManager.startListening()")
+                    if (com.openclaw.assistant.BuildConfig.DEBUG) {
+                        Log.d(TAG, "Starting speechManager.startListening()")
+                    }
                     _uiState.update { it.copy(isListening = false, partialText = "") }
 
                     speechManager.startListening(effectiveLanguage, settings.speechSilenceTimeout).collect { result ->
-                        Log.e(TAG, "SpeechResult: $result")
+                        if (com.openclaw.assistant.BuildConfig.DEBUG && result !is SpeechResult.RmsChanged) {
+                            Log.d(TAG, "SpeechEvent: ${result::class.simpleName}")
+                        }
                         when (result) {
                             is SpeechResult.Ready -> {
                                 _uiState.update {
@@ -913,7 +924,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                         voiceInputLevel = 0f,
                                     )
                                 }
-                                if (lastInputWasVoice) voiceCues.play(VoiceCue.LISTENING)
                             }
                             is SpeechResult.Listening -> {
                                 _uiState.update { it.copy(isListening = true, error = null) }
@@ -1029,7 +1039,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         settings.speechLanguage = normalized
         _uiState.update { it.copy(voiceLanguage = normalized) }
 
-        if (!voiceSession.isOpen) return
+        if (!voiceSession.isOpen || _uiState.value.isVoiceMicMuted) return
         val token = voiceSession.currentToken() ?: return
 
         // Release the microphone before the new language is applied.

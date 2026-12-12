@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -155,6 +157,30 @@ fun AnimatedAiOrb(
         VoicePhase.IDLE -> VoiceSkin.Listening.copy(alpha = 0.45f)
     }
 
+    val shimmerColors = remember(primaryColor, secondaryColor) {
+        listOf(
+            Color.Transparent,
+            primaryColor.copy(alpha = 0.85f),
+            secondaryColor.copy(alpha = 0.85f),
+            Color.Transparent,
+        )
+    }
+    val glowColors = remember(primaryColor, secondaryColor) {
+        listOf(
+            primaryColor.copy(alpha = 0.45f),
+            secondaryColor.copy(alpha = 0.18f),
+            Color.Transparent,
+        )
+    }
+    val coreColors = remember(primaryColor, secondaryColor) {
+        listOf(
+            Color.White.copy(alpha = 0.92f),
+            primaryColor,
+            secondaryColor,
+        )
+    }
+    val shimmerBrush = remember(shimmerColors) { Brush.sweepGradient(colors = shimmerColors) }
+
     Box(
         modifier = modifier
             .height(148.dp)
@@ -176,6 +202,8 @@ fun AnimatedAiOrb(
 
             // Outer fluid halo rings
             val ringCount = 3
+            val baseStrokePx = 2.2f.dp.toPx()
+            val stepStrokePx = 0.4f.dp.toPx()
             for (i in 0 until ringCount) {
                 val wavePhase = (pulse + i / ringCount.toFloat()) % 1f
                 val ringRadius = baseRadius * (1.25f + wavePhase * (0.85f + 0.45f * dynamicBoost))
@@ -185,41 +213,31 @@ fun AnimatedAiOrb(
                     color = ringColor.copy(alpha = ringAlpha),
                     radius = ringRadius,
                     center = center,
-                    style = Stroke(width = (2.2f - i * 0.4f).dp.toPx()),
+                    style = Stroke(width = baseStrokePx - i * stepStrokePx),
                 )
             }
 
-            // Nebula shimmer arc for Thinking / Speaking
+            // Nebula shimmer arc for Thinking / Speaking (brush cached outside draw frame)
             if (phase == VoicePhase.THINKING || phase == VoicePhase.SPEAKING) {
                 val arcRadius = baseRadius * 1.38f
-                drawArc(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            primaryColor.copy(alpha = 0.85f),
-                            secondaryColor.copy(alpha = 0.85f),
-                            Color.Transparent,
-                        ),
-                        center = center,
-                    ),
-                    startAngle = rotation,
-                    sweepAngle = 210f,
-                    useCenter = false,
-                    topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
-                    size = androidx.compose.ui.geometry.Size(arcRadius * 2f, arcRadius * 2f),
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
-                )
+                rotate(degrees = rotation, pivot = center) {
+                    drawArc(
+                        brush = shimmerBrush,
+                        startAngle = 0f,
+                        sweepAngle = 210f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
+                        size = androidx.compose.ui.geometry.Size(arcRadius * 2f, arcRadius * 2f),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
             }
 
             // Soft radial glow behind the core orb
             val glowRadius = baseRadius * (1.55f + 0.35f * dynamicBoost)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        primaryColor.copy(alpha = 0.45f),
-                        secondaryColor.copy(alpha = 0.18f),
-                        Color.Transparent,
-                    ),
+                    colors = glowColors,
                     center = center,
                     radius = glowRadius,
                 ),
@@ -231,11 +249,7 @@ fun AnimatedAiOrb(
             val coreRadius = baseRadius * (0.92f + 0.22f * dynamicBoost)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.92f),
-                        primaryColor,
-                        secondaryColor,
-                    ),
+                    colors = coreColors,
                     center = Offset(center.x - coreRadius * 0.25f, center.y - coreRadius * 0.25f),
                     radius = coreRadius * 1.4f,
                 ),
@@ -435,13 +449,15 @@ fun VoiceModeCard(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Top Control Bar: [Auto | AR | TR | EN] + [Loop]
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
             ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                 VoiceLanguageBar(
                     selectedTag = languageTag,
                     onSelect = onLanguageSelected,
@@ -453,6 +469,7 @@ fun VoiceModeCard(
                         onToggleContinuousLoop()
                     },
                 )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

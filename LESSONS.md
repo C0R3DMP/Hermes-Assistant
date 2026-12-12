@@ -6,6 +6,10 @@
 - [L-001] استمدّ المسار النشط للوكيل الصوتي من `BackendRepository` (الـ Primary backend) قبل أي fallback إلى `OpenClaw` أو `wakewordConnectionType`.
 - [L-002] في وضع `Auto` للتعرف على الكلام، لا تفرض `ar-SA` أو `Locale.getDefault()` على `EXTRA_LANGUAGE`؛ فعّل `EXTRA_ENABLE_LANGUAGE_DETECTION` (API 33+) واكتشف لغة النص الناتج لتمريرها إلى `TTSManager`.
 - [L-003] تأكد دائماً من ظهور زر `Loop` بأيقونة واضحة وتخطيط لا يقص العناصر على الشاشات الضيقة بجانب محدد اللغة في `VoiceSurface.kt`.
+- [L-004] احمِ كل جلسة صوتية في `OpenClawSession` و`ChatViewModel` عبر `VoiceSessionGuard`، وألغِ مهام المهلة (مثل `2000ms`) عند الإغلاق أو التبديل، واحفظ رسالة المستخدم في `chatRepository` قبل طلب الشبكة.
+- [L-005] لا تُلغِ كتم الميكروفون قسراً عند تغيير اللغة (`setVoiceLanguage`)، وصفّر `detectedInputLanguage` مع بداية كل جولة استماع، وشغّل نغمة الاستماع قبل فتح الميكروفون.
+- [L-006] لا تطبع نصوص كلام المستخدم (`SpeechResult`) أو روابط الإعداد الكاملة (`url` مع query params) في Logcat خارج `BuildConfig.DEBUG`.
+- [L-007] خزّن تدرجات وألوان `AnimatedAiOrb` عبر `remember` خارج دالة الرسم، واضبط اتجاه `RTL/LTR` لكل فقاعة محادثة في `ChatActivity` مثل `VoiceSurface`.
 
 ## Log
 
@@ -26,3 +30,27 @@
 **السبب الجذري:** وضع عناصر الشريط العلوي في مساحة ضيقة بدون تمييز لوني كافٍ أو أيقونة واضحة لحالة التفعيل والإيقاف.
 **القاعدة:** اعرض زر `Loop` بأيقونة تكرار وحالة لونية واضحة (زمردي عند التفعيل ورمادي عند الإيقاف) بجانب كبسولة اللغة داخل شريط علوي منظم لا يقص العناصر على الشاشات الصغيرة.
 **متى تنطبق:** أي تصميم أو تعديل على الشريط العلوي لبطاقة `VoiceSurface.kt`.
+
+### L-004 | 2026-12-12 | sessions | unverified | الاستخدام: 0 | آخر استخدام: -
+**الخطأ:** غياب `VoiceSessionGuard` في `OpenClawSession`، وعدم إلغاء مهمة مهلة `2000ms` في `startListening()`، وعدم حفظ رسالة المستخدم في `chatRepository` عند الإرسال عبر Hermes، وتهيئة `continuousVoiceLoop` بقيمة ثابتة `true`.
+**السبب الجذري:** الاعتماد على `isUserDismissed` فقط في الـ Overlay وترك كتلة حفظ الرسالة في `sendToOpenClaw()` بعد شرط إرجاع مبكر، مع تجاهل قراءة `settings.continuousVoiceLoop` عند التهيئة.
+**القاعدة:** احمِ كل جلسة صوتية عبر `VoiceSessionGuard`، واحفظ مراجع مهام المهلة لإلغائها عند الإغلاق، واحفظ سؤال المستخدم في `chatRepository` قبل إرسال الطلب، وزامن `continuousVoiceLoop` مع `SettingsRepository` عند التهيئة.
+**متى تنطبق:** أي تعديل على دورة حياة الجلسة الصوتية في `OpenClawSession` أو `ChatViewModel`.
+
+### L-005 | 2026-12-12 | speech | unverified | الاستخدام: 0 | آخر استخدام: -
+**الخطأ:** إلغاء كتم الميكروفون قسراً عند استدعاء `setVoiceLanguage()`، وتسرب `detectedInputLanguage` بين الجولات، واستخدام `collectLatest` مع تأخيرات داخلية، وتداخل نغمة `VoiceCue.LISTENING` مع الميكروفون المفتوح، وعدم معالجة `ERROR_LANGUAGE_NOT_SUPPORTED (12)` / `ERROR_LANGUAGE_UNAVAILABLE (13)` في `OpenClawSession`.
+**السبب الجذري:** إعادة تشغيل الاستماع دون فحص `isVoiceMicMuted`، وعدم تصفير `detectedInputLanguage` مع بداية كل جولة، وتشغيل النغمة في `SpeechResult.Ready`.
+**القاعدة:** تحقّق من `!isVoiceMicMuted` قبل إعادة تشغيل الميكروفون في `setVoiceLanguage()`، وصفّر `detectedInputLanguage = null` في بداية `startListening()`، وشغّل نغمة الاستماع قبل فتح الميكروفون، واستخدم `collect` مع معالجة أخطاء اللغة غير المدعومة.
+**متى تنطبق:** أي تعديل على تدفق `startListening` أو تبديل اللغة أو معالجة أخطاء STT.
+
+### L-006 | 2026-12-12 | security | unverified | الاستخدام: 0 | آخر استخدام: -
+**الخطأ:** طباعة `SpeechResult` الكامل بمستوى `Log.e` في `ChatViewModel` وطباعة `url` الكامل في `GatewayConfigUtils` حتى في نسخ الإصدار.
+**السبب الجذري:** ترك سجلات تشخيصية تحتوي على مدخلات المستخدم الصوتية أو معاملات الاستعلام دون حصرها في `BuildConfig.DEBUG` أو تنقيحها.
+**القاعدة:** امنع طباعة نصوص كلام المستخدم الخام في السجلات، واحصر سجلات التشخيص التفصيلية في `BuildConfig.DEBUG` مع حذف query parameters من أي `url` مسجل.
+**متى تنطبق:** أي إضافة أو مراجعة لعبارات `Log.*` في مسارات الصوت أو إعدادات الشبكة.
+
+### L-007 | 2026-12-12 | ui | unverified | الاستخدام: 0 | آخر استخدام: -
+**الخطأ:** تخصيص كائنات `Brush` كل إطار في `AnimatedAiOrb`، وتوسيط `Row` قابل للتمرير في `VoiceSurface`، وبقاء ألوان قديمة في `VoiceModeOverlay` و`ChatActivity`، وعدم ضبط `RTL/LTR` لفقاعات الدردشة في `ChatActivity`.
+**السبب الجذري:** إنشاء قوائم الألوان و`Brush.sweepGradient` داخل `Canvas`، وعدم توحيد جميع مؤشرات `ChatActivity` مع لوحة `VoiceSkin`.
+**القاعدة:** خزّن تدرجات وقوائم ألوان `AnimatedAiOrb` عبر `remember`، واستخدم لوحة Obsidian AI (`0xFF0B0E14` / `0xFF131824` / `0xFF161C2B`) في كل الشاشات الصوتية والدردشة، واضبط `LocalLayoutDirection` لكل فقاعة رسالة حسب لغتها.
+**متى تنطبق:** أي تعديل على واجهات Compose في `VoiceSurface.kt` أو `VoiceModeOverlay.kt` أو `ChatActivity.kt`.

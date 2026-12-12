@@ -63,6 +63,7 @@ import com.openclaw.assistant.ui.theme.OpenClawAssistantTheme
 import com.openclaw.assistant.ui.voice.ContinuousVoicePolicy
 import com.openclaw.assistant.ui.voice.VoiceModeCard
 import com.openclaw.assistant.ui.voice.VoicePhase
+import com.openclaw.assistant.ui.voice.VoiceSessionGuard
 
 /**
  * Voice Interaction Session
@@ -275,6 +276,11 @@ class OpenClawSession(
         if (!scope.isActive) {
             scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         }
+        isUserDismissed = false
+        isVoiceMicMuted.value = false
+        continuousVoiceLoop.value = settings.continuousVoiceLoop
+        voiceLanguage.value = settings.speechLanguage
+        voiceSession.open()
 
         // Ensure any existing SpeechRecognizerManager is cleaned up before creating a new one
         if (this::speechManager.isInitialized) {
@@ -373,8 +379,9 @@ class OpenClawSession(
         // ユーザーが明示的に Close ボタンを押した場合は、音声状態に関わらず必ずクリーンアップ
         if (isUserDismissed) {
             isUserDismissed = false
-        isVoiceMicMuted.value = false
-        continuousVoiceLoop.value = settings.continuousVoiceLoop
+            isVoiceMicMuted.value = false
+            continuousVoiceLoop.value = settings.continuousVoiceLoop
+            voiceSession.close()
             cleanupSession()
             return
         }
@@ -401,6 +408,14 @@ class OpenClawSession(
     private fun cleanupSession() {
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_STOP)
+
+        voiceSession.close()
+        listeningReadyFallbackJob?.cancel()
+        listeningReadyFallbackJob = null
+        listeningJob?.cancel()
+        listeningJob = null
+        speakingJob?.cancel()
+        speakingJob = null
 
         // Clean up audio resources
         cancelInitialFillerPhrase()
@@ -457,19 +472,26 @@ class OpenClawSession(
     // Must implement ViewModelStoreOwner for Compose
     override val viewModelStore: androidx.lifecycle.ViewModelStore = androidx.lifecycle.ViewModelStore()
 
+    private val voiceSession = VoiceSessionGuard()
     private var listeningJob: Job? = null
+    private var listeningReadyFallbackJob: Job? = null
     private var speakingJob: Job? = null
+    @Volatile private var activeVoiceToken: VoiceSessionGuard.Token? = null
     private var isUserDismissed = false
     private val isVoiceMicMuted = mutableStateOf(false)
-    private val continuousVoiceLoop = mutableStateOf(true)
+    private val continuousVoiceLoop = mutableStateOf(settings.continuousVoiceLoop)
     @Volatile private var detectedInputLanguage: String? = null
 
     private fun startListening(initialDelayMs: Long = 50L) {
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
+        val sessionToken = voiceSession.currentToken() ?: voiceSession.open()
+        listeningReadyFallbackJob?.cancel()
+        listeningReadyFallbackJob = null
         listeningJob?.cancel()
         acquireWakeLock()
         sendPauseBroadcast()
 
+        detectedInputLanguage = null
         isVoiceMicMuted.value = false
         currentState.value = AssistantState.PROCESSING
         displayText.value = ""
@@ -480,9 +502,9 @@ class OpenClawSession(
 
         // Fallback: if SpeechResult.Ready doesn't arrive within 2s, force LISTENING
         // so users don't see "Processing" indefinitely while the recognizer warms up
-        scope.launch {
+        listeningReadyFallbackJob = scope.launch {
             delay(2000L)
-            if (currentState.value == AssistantState.PROCESSING) {
+            if (voiceSession.isCurrent(sessionToken) && voiceSession.isOpen && currentState.value == AssistantState.PROCESSING) {
                 Log.w(TAG, "SpeechResult.Ready timeout — forcing LISTENING state")
                 currentState.value = AssistantState.LISTENING
             }
@@ -491,11 +513,13 @@ class OpenClawSession(
         listeningJob = scope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
-            
-            // Wait for resources to be released before reopening the mic
-            delay(initialDelayMs)
+            var effectiveLanguage: String? = settings.speechLanguage.ifEmpty { null }
 
-            while (isActive && !hasActuallySpoken) {
+            // Play listening cue before opening the mic so it isn't captured in Loop mode
+            voiceCues.play(com.openclaw.assistant.speech.VoiceCue.LISTENING)
+            delay(maxOf(initialDelayMs, 120L))
+
+            while (isActive && !hasActuallySpoken && voiceSession.isCurrent(sessionToken) && voiceSession.isOpen) {
                 // Request audio focus
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -511,12 +535,14 @@ class OpenClawSession(
                 }
 
                 val listenResult = withTimeoutOrNull(30_000L) {
-                    speechManager.startListening(settings.speechLanguage.ifEmpty { null }, settings.speechSilenceTimeout).collectLatest { result ->
+                    speechManager.startListening(effectiveLanguage, settings.speechSilenceTimeout).collect { result ->
+                        if (!voiceSession.isCurrent(sessionToken) || !voiceSession.isOpen) return@collect
                         when (result) {
                             is SpeechResult.Ready -> {
                                 Log.d(TAG, "SpeechResult.Ready received, transitioning to LISTENING")
+                                listeningReadyFallbackJob?.cancel()
+                                listeningReadyFallbackJob = null
                                 currentState.value = AssistantState.LISTENING
-                                voiceCues.play(com.openclaw.assistant.speech.VoiceCue.LISTENING)
                             }
                             is SpeechResult.Processing -> {
                                 // No sound here - thinking ACK sound will play when AI starts processing
@@ -549,12 +575,20 @@ class OpenClawSession(
                                 val elapsed = System.currentTimeMillis() - startTime
                                 val isTimeout = result.code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                                               result.code == SpeechRecognizer.ERROR_NO_MATCH
+                                val isLanguageUnsupported =
+                                    result.code == 12 /* ERROR_LANGUAGE_NOT_SUPPORTED */ ||
+                                    result.code == 13 /* ERROR_LANGUAGE_UNAVAILABLE */
 
-                                if (ContinuousVoicePolicy.isGracefulSilenceTimeout(
+                                if (isLanguageUnsupported && effectiveLanguage != null) {
+                                    Log.w(TAG, "Speech language '$effectiveLanguage' unsupported, falling back to Auto")
+                                    effectiveLanguage = null
+                                    speechManager.destroy()
+                                    delay(300)
+                                } else if (ContinuousVoicePolicy.isGracefulSilenceTimeout(
                                         errorCode = result.code,
                                         continuousVoiceLoop = settings.continuousVoiceLoop,
                                         isMuted = isVoiceMicMuted.value,
-                                        sessionOpen = !isUserDismissed,
+                                        sessionOpen = voiceSession.isOpen && !isUserDismissed,
                                     )
                                 ) {
                                     Log.d(TAG, "Graceful silence timeout in continuous loop (code=${result.code}), restarting listening...")
@@ -624,6 +658,8 @@ class OpenClawSession(
 
     private fun sendToOpenClaw(message: String) {
         Log.d(TAG, "sendToOpenClaw() called, transitioning to THINKING")
+        val requestToken = voiceSession.beginRequest(fromVoiceMode = true)
+        activeVoiceToken = requestToken
         currentState.value = AssistantState.THINKING
         // The microphone is closed now, so do not keep exclusive audio focus
         // while the model is thinking.
@@ -638,15 +674,26 @@ class OpenClawSession(
 
         scope.launch {
             val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
+            val openClawTarget = isOpenClawVoiceTarget()
             val voiceBackendId = resolveVoiceSessionBackendId()
-            if (!isOpenClawVoiceTarget() && voiceBackendId == null) {
+            if (!openClawTarget && voiceBackendId == null) {
                 cancelInitialFillerPhrase()
                 cancelWaitPhraseTimer()
                 stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = context.getString(R.string.av_settings_no_hermes)
+                if (voiceSession.isCurrent(requestToken)) {
+                    currentState.value = AssistantState.ERROR
+                    errorMessage.value = context.getString(R.string.av_settings_no_hermes)
+                }
                 return@launch
             }
+
+            // Save user message to local DB for non-Gateway (Hermes / HTTP) mode before network call
+            if (!openClawTarget) {
+                currentSessionId?.let { sessionId ->
+                    chatRepository.addMessage(sessionId, message, isUser = true)
+                }
+            }
+
             val primaryReply = try {
                 if (voiceBackendId != null) {
                     com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
@@ -663,8 +710,18 @@ class OpenClawSession(
                 cancelInitialFillerPhrase()
                 cancelWaitPhraseTimer()
                 stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = e.message ?: context.getString(R.string.error_network)
+                voiceSession.endRequest()
+                if (voiceSession.canSpeak(requestToken)) {
+                    currentState.value = AssistantState.ERROR
+                    errorMessage.value = e.message ?: context.getString(R.string.error_network)
+                }
+                return@launch
+            }
+            if (!voiceSession.canSpeak(requestToken)) {
+                cancelInitialFillerPhrase()
+                cancelWaitPhraseTimer()
+                stopThinkingSound()
+                voiceSession.endRequest()
                 return@launch
             }
             if (primaryReply != null) {
@@ -681,23 +738,7 @@ class OpenClawSession(
                 return@launch
             }
 
-            if (!isOpenClawVoiceTarget()) {
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                currentState.value = AssistantState.ERROR
-                errorMessage.value = context.getString(R.string.av_settings_no_hermes)
-                return@launch
-            }
-
-            // Save user message to local DB only for HTTP mode
-            if (!isOpenClawVoiceTarget()) {
-                currentSessionId?.let { sessionId ->
-                    chatRepository.addMessage(sessionId, message, isUser = true)
-                }
-            }
-
-            if (isOpenClawVoiceTarget()) {
+            if (openClawTarget) {
                 sendViaGateway(message)
             } else {
                 sendViaHttp(message, voiceBackendId)
@@ -948,6 +989,15 @@ class OpenClawSession(
     }
 
     private suspend fun handleResponseReceived(responseText: String) {
+        voiceSession.endRequest()
+        val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
+        if (!voiceSession.canSpeak(sessionToken)) {
+            cancelInitialFillerPhrase()
+            cancelWaitPhraseTimer()
+            stopThinkingSound()
+            stopAuxiliarySpeech()
+            return
+        }
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopAuxiliarySpeech()
@@ -965,8 +1015,8 @@ class OpenClawSession(
         } else if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                 continuousVoiceLoop = settings.continuousVoiceLoop,
                 isMuted = isVoiceMicMuted.value,
-                sessionOpen = !isUserDismissed,
-                isCurrentToken = true,
+                sessionOpen = voiceSession.isOpen && !isUserDismissed,
+                isCurrentToken = voiceSession.isCurrent(sessionToken),
                 lastInputWasVoice = true,
             )
         ) {
@@ -975,8 +1025,8 @@ class OpenClawSession(
             if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                     continuousVoiceLoop = settings.continuousVoiceLoop,
                     isMuted = isVoiceMicMuted.value,
-                    sessionOpen = !isUserDismissed,
-                    isCurrentToken = true,
+                    sessionOpen = voiceSession.isOpen && !isUserDismissed,
+                    isCurrentToken = voiceSession.isCurrent(sessionToken),
                     lastInputWasVoice = true,
                 )
             ) {
@@ -995,6 +1045,8 @@ class OpenClawSession(
         cancelWaitPhraseTimer()
         stopThinkingSound()
         stopAuxiliarySpeech()
+        listeningReadyFallbackJob?.cancel()
+        listeningReadyFallbackJob = null
         listeningJob?.cancel()
         sendPauseBroadcast()
         voiceCues.stop()
@@ -1015,6 +1067,8 @@ class OpenClawSession(
 
     /** Stops the microphone and returns to idle without closing the session. */
     private fun stopVoiceListening() {
+        listeningReadyFallbackJob?.cancel()
+        listeningReadyFallbackJob = null
         listeningJob?.cancel()
         listeningJob = null
         speechManager.destroy()
@@ -1030,7 +1084,7 @@ class OpenClawSession(
         val resumeLoop = ContinuousVoicePolicy.shouldResumeListeningAfterStopSpeaking(
             continuousVoiceLoop = settings.continuousVoiceLoop,
             isMuted = isVoiceMicMuted.value,
-            sessionOpen = !isUserDismissed,
+            sessionOpen = voiceSession.isOpen && !isUserDismissed,
         )
         ignoreNextTtsStop = true
         speakingJob?.cancel()
@@ -1047,6 +1101,8 @@ class OpenClawSession(
 
     private fun speakResponse(text: String) {
         Log.d(TAG, "speakResponse() called, text length=${text.length}")
+        val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
+        if (!voiceSession.canSpeak(sessionToken)) return
         // Thinking sound continues until TTSState.Speaking is received
         currentState.value = AssistantState.PREPARING_SPEECH
         ttsManager.setLanguageHint(detectedInputLanguage)
@@ -1118,8 +1174,8 @@ class OpenClawSession(
                     if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                             continuousVoiceLoop = settings.continuousVoiceLoop,
                             isMuted = isVoiceMicMuted.value,
-                            sessionOpen = !isUserDismissed,
-                            isCurrentToken = true,
+                            sessionOpen = voiceSession.isOpen && !isUserDismissed,
+                            isCurrentToken = voiceSession.isCurrent(sessionToken),
                             lastInputWasVoice = true,
                         )
                     ) {
@@ -1128,8 +1184,8 @@ class OpenClawSession(
                         if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                                 continuousVoiceLoop = settings.continuousVoiceLoop,
                                 isMuted = isVoiceMicMuted.value,
-                                sessionOpen = !isUserDismissed,
-                                isCurrentToken = true,
+                                sessionOpen = voiceSession.isOpen && !isUserDismissed,
+                                isCurrentToken = voiceSession.isCurrent(sessionToken),
                                 lastInputWasVoice = true,
                             )
                         ) {

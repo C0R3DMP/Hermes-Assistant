@@ -455,7 +455,14 @@ fun ChatScreen(
                         val sessionTitle = allSessions.find { it.id == currentSessionId }?.title
                             ?: initialSessionTitle
                             ?: stringResource(R.string.new_chat)
-                        val activeAgentLabel = uiState.displayName.takeIf { it.isNotBlank() } ?: "Hermes Agent"
+                        val repo = remember(context) { BackendRepository.getInstance(context) }
+                        val backends by repo.backends.collectAsState()
+                        val selectedBackendId by ChatBackendTarget.selectedId.collectAsState()
+                        val activeBackend = backends.firstOrNull { it.id == selectedBackendId && it.enabled }
+                            ?: backends.firstOrNull { it.isPrimary && it.enabled }
+                        val activeAgentLabel = activeBackend?.displayName?.takeIf { it.isNotBlank() }
+                            ?: uiState.displayName.takeIf { it.isNotBlank() }
+                            ?: "Hermes Agent"
                         Column {
                             Text(
                                 sessionTitle,
@@ -541,9 +548,9 @@ fun ChatScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                                .background(Color(0xFF161C2B), RoundedCornerShape(12.dp))
                                 .padding(12.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = Color(0xFFF8FAFC)
                         )
                     }
 
@@ -651,8 +658,8 @@ fun ChatScreen(
                                     listState.animateScrollToItem(0)
                                 }
                             },
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            containerColor = Color(0xFF161C2B),
+                            contentColor = Color(0xFF38BDF8)
                         ) {
                             Icon(Icons.Default.KeyboardArrowDown, contentDescription = stringResource(R.string.scroll_to_bottom))
                         }
@@ -713,13 +720,14 @@ fun DateHeader(dateText: String) {
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            color = Color(0xFF131824),
+            border = BorderStroke(1.dp, Color(0xFF263248)),
             shape = RoundedCornerShape(12.dp)
         ) {
             Text(
                 text = dateText,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color(0xFF94A3B8),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
@@ -766,19 +774,28 @@ fun MessageBubble(message: ChatMessage) {
                         .background(bubbleBrush)
                         .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp)
                 ) {
-                    if (isUser) {
-                        Text(
-                            text = message.text,
-                            color = contentColor,
-                            fontSize = 16.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                            lineHeight = 24.sp
-                        )
+                    val msgDir = if (com.openclaw.assistant.speech.VoiceLanguage.detect(message.text) ==
+                        com.openclaw.assistant.speech.VoiceLanguage.SpokenLanguage.ARABIC
+                    ) {
+                        androidx.compose.ui.unit.LayoutDirection.Rtl
                     } else {
-                        ChatMarkdown(
-                            text = message.text,
-                            textColor = contentColor
-                        )
+                        androidx.compose.ui.unit.LayoutDirection.Ltr
+                    }
+                    CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides msgDir) {
+                        if (isUser) {
+                            Text(
+                                text = message.text,
+                                color = contentColor,
+                                fontSize = 16.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                                lineHeight = 24.sp
+                            )
+                        } else {
+                            ChatMarkdown(
+                                text = message.text,
+                                textColor = contentColor
+                            )
+                        }
                     }
                     if (message.attachments.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -885,7 +902,7 @@ fun ThinkingIndicator() {
         Row(
             modifier = Modifier
                 .padding(vertical = 8.dp)
-                .background(MaterialTheme.colorScheme.surface, CircleShape)
+                .background(Color(0xFF131824), CircleShape)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically
@@ -893,13 +910,13 @@ fun ThinkingIndicator() {
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
                 strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary
+                color = Color(0xFF38BDF8)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 stringResource(R.string.thinking),
                 fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.primary,
+                color = Color(0xFFF8FAFC),
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
             )
         }
@@ -915,22 +932,22 @@ fun SpeakingIndicator(onStop: () -> Unit) {
          Row(
             modifier = Modifier
                 .padding(vertical = 8.dp)
-                .background(MaterialTheme.colorScheme.errorContainer, CircleShape)
+                .background(Color(0xFF161C2B), CircleShape)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
                 .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFF34D399))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 stringResource(R.string.speaking),
                 fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                color = Color(0xFFF8FAFC),
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
             )
             Spacer(modifier = Modifier.width(8.dp))
             IconButton(onClick = onStop, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.stop_description), tint = MaterialTheme.colorScheme.onErrorContainer)
+                Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.stop_description), tint = Color(0xFFF87171))
             }
         }
     }
@@ -945,20 +962,20 @@ fun PreparingSpeechIndicator() {
         Row(
             modifier = Modifier
                 .padding(vertical = 8.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                .background(Color(0xFF161C2B), CircleShape)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
                 strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.secondary
+                color = Color(0xFF38BDF8)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 stringResource(R.string.preparing_speech),
                 fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color(0xFF94A3B8),
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
             )
         }
@@ -975,7 +992,7 @@ fun PendingToolsIndicator(toolCalls: List<String>) {
         Column(
             modifier = Modifier
                 .padding(vertical = 8.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+                .background(Color(0xFF131824), RoundedCornerShape(16.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -983,13 +1000,13 @@ fun PendingToolsIndicator(toolCalls: List<String>) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary
+                    color = Color(0xFF38BDF8)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.running_tools),
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
+                    color = Color(0xFF38BDF8)
                 )
             }
             @OptIn(ExperimentalLayoutApi::class)
