@@ -40,7 +40,7 @@ object ContinuousVoicePolicy {
             sessionOpen
 
     fun isGracefulSilenceTimeout(
-        errorCode: Int,
+        errorCode: Int?,
         continuousVoiceLoop: Boolean,
         isMuted: Boolean,
         sessionOpen: Boolean,
