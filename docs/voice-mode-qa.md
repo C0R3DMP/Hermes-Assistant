@@ -214,3 +214,29 @@ Voice-specific unit tests:
 
 These tests use the JVM. They do not use the microphone, the speaker, a real
 recognizer, a real TTS engine or a phone.
+
+## 8. Milestone 3.2 — microphone release on a real device
+
+Status: **NOT RUN on a real device.** The JVM tests prove the session state and
+that a closed capture rejects late callbacks. Only a phone can prove that the
+Android privacy indicator turns off.
+
+Run these checks on Android 12 or newer, where the green microphone badge is
+visible in the status bar.
+
+| ID | Test | Steps | Expected | Result |
+| --- | --- | --- | --- | --- |
+| M1 | X while listening | Open Voice Mode, speak, tap X during listening. | Badge goes off at once. No recognizer error in logcat. | |
+| M2 | X while idle | Open Voice Mode, wait, tap X. | Badge never stays on. | |
+| M3 | Back gesture | Open Voice Mode, then swipe back. | The sheet slides down and the badge goes off. | |
+| M4 | Scrim tap | Open Voice Mode, tap outside the sheet. | Same as M3. | |
+| M5 | Leave the chat | Start Voice Mode, press Home and open another app. | Badge goes off when the chat Activity is destroyed. | |
+| M6 | Reopen quickly | Open, close, open Voice Mode five times fast. | One badge only while listening; no crash; no stale recognizer. | |
+| M7 | Mute then close | Mute the microphone, then tap X. | Badge is off. Unmute in a new session works. |
+| M8 | Language switch | Switch AR / EN / TR while listening. | Old capture closes, new one opens. Only one badge. | |
+| M9 | System voice overlay | Open the assistant overlay, press X, then reopen. | Badge goes off after X and after the overlay is destroyed. | |
+| M10 | RTL text | Set the device to Arabic. Read the hint line. | Arabic is right-aligned. Switch to English: the hint is LTR and the sentence "you pause." is not mirrored. | |
+| M11 | Turkish | Speak Turkish in Auto mode. | Turkish text is LTR and the reply is spoken in Turkish. | |
+
+If a badge stays on, run `adb shell dumpsys media.audio_flinger | grep -i record`
+and check which client still records, then attach the logcat output.

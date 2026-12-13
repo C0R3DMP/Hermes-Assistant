@@ -412,6 +412,9 @@ class OpenClawSession(
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_STOP)
 
+        // Close the session before the resources go, so no queued callback can
+        // start the microphone again after this point.
+        voiceSession.requestStop()
         voiceSession.close()
         listeningReadyFallbackJob?.cancel()
         listeningReadyFallbackJob = null
@@ -429,7 +432,8 @@ class OpenClawSession(
         abandonAudioFocus()
         SessionForegroundService.stop(context)
         scope.cancel()
-        speechManager.destroy()
+        // cancel() + destroy() on the main thread; safe to repeat.
+        speechManager.stopListening()
         ttsManager.stop()
         releaseWakeLock()
 
@@ -440,11 +444,27 @@ class OpenClawSession(
     override fun onDestroy() {
         super.onDestroy()
         lifecycleRegistry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_DESTROY)
+
+        // The overlay is gone: end the session and release every audio owner,
+        // even when onHide kept the capture alive for a screen-off turn.
+        voiceSession.requestStop()
+        voiceSession.close()
+        listeningReadyFallbackJob?.cancel()
+        listeningReadyFallbackJob = null
+        listeningJob?.cancel()
+        listeningJob = null
+        speakingJob?.cancel()
+        speakingJob = null
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopThinkingSound()
         stopAuxiliarySpeech()
-        
+        if (this::speechManager.isInitialized) {
+            runCatching { speechManager.stopListening() }
+        }
+        runCatching { ttsManager.stop() }
+        abandonAudioFocus()
+
         // Resume Hotword (safety)
         sendResumeBroadcast()
         try {
@@ -487,6 +507,15 @@ class OpenClawSession(
 
     private fun startListening(initialDelayMs: Long = 50L) {
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
+        // A closed session stays closed: only onShow() may reopen it.
+        if (isUserDismissed || !scope.isActive) {
+            Log.d(TAG, "Ignoring start request: the voice session is closed")
+            return
+        }
+        if (voiceSession.state == VoiceSessionGuard.State.CLOSED && !voiceSession.isOpen) {
+            Log.d(TAG, "Ignoring start request: no open voice session")
+            return
+        }
         val sessionToken = voiceSession.currentToken() ?: voiceSession.open()
         listeningReadyFallbackJob?.cancel()
         listeningReadyFallbackJob = null
@@ -1116,7 +1145,7 @@ class OpenClawSession(
         ttsManager.stop()
         speakingJob?.cancel()
         speakingJob = null
-        speechManager.destroy()
+        speechManager.stopListening()
         abandonAudioFocus()
         currentState.value = AssistantState.PROCESSING
         partialText.value = ""
@@ -1133,7 +1162,7 @@ class OpenClawSession(
         listeningReadyFallbackJob = null
         listeningJob?.cancel()
         listeningJob = null
-        speechManager.destroy()
+        speechManager.stopListening()
         if (currentState.value == AssistantState.LISTENING ||
             currentState.value == AssistantState.PROCESSING) {
             currentState.value = AssistantState.IDLE

@@ -561,6 +561,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             voiceSession.beginRequest(fromVoiceMode = false)
             null
         }
+        if (fromVoiceMode) voiceSession.markProcessing()
 
         // A short on-device command must answer without network or LLM credit.
         // Anything that is not a clear command goes down the normal LLM path.
@@ -916,7 +917,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 lastInputWasVoice = lastInputWasVoice,
                             )
                         ) {
-                            startListeningInternal(initialDelayMs = 0L, forceRestart = true)
+                            startListeningInternal(
+                                initialDelayMs = 0L,
+                                forceRestart = true,
+                                requireOpenSession = voiceSession.isOpen,
+                            )
                         }
                     }
                 } else {
@@ -944,7 +949,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         lastInputWasVoice = lastInputWasVoice,
                     )
                 ) {
-                    startListeningInternal(initialDelayMs = 0L, forceRestart = true)
+                    startListeningInternal(
+                        initialDelayMs = 0L,
+                        forceRestart = true,
+                        requireOpenSession = voiceSession.isOpen,
+                    )
                 }
             }
         }
@@ -993,8 +1002,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         startListeningInternal(initialDelayMs = 500L, forceRestart = false)
     }
 
-    private fun startListeningInternal(initialDelayMs: Long, forceRestart: Boolean) {
+    /**
+     * Restarts the microphone for the open Voice Mode session only.
+     *
+     * A queued restart that runs after the screen closed sees a closed session
+     * and returns, so a late callback can never wake a closed session.
+     */
+    fun restartVoiceListening() {
+        startListeningInternal(initialDelayMs = 0L, forceRestart = true, requireOpenSession = true)
+    }
+
+    private fun startListeningInternal(
+        initialDelayMs: Long,
+        forceRestart: Boolean,
+        requireOpenSession: Boolean = false,
+    ) {
         Log.e(TAG, "startListening() called, isListening=${_uiState.value.isListening}")
+        if (requireOpenSession && !voiceSession.isOpen) {
+            Log.d(TAG, "Ignoring voice restart: the Voice Mode session is closed")
+            return
+        }
+        if (voiceSession.state == VoiceSessionGuard.State.STOPPING) {
+            Log.d(TAG, "Ignoring start: the Voice Mode session is stopping")
+            return
+        }
         if (_uiState.value.isListening && !forceRestart) return
 
         // Pause Hotword Service to prevent microphone conflict
@@ -1010,8 +1041,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         // Stop TTS if speaking
         ttsManager?.stop()
-        speechManager.destroy()
+        speechManager.stopListening()
 
+        val startedForVoiceSession = requireOpenSession && voiceSession.isOpen
         listeningJob = viewModelScope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
@@ -1028,6 +1060,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 while (isActive && !hasActuallySpoken) {
+                    // A closed Voice Mode session stops the loop before a new
+                    // recognizer is created.
+                    if (startedForVoiceSession && !voiceSession.isOpen) break
                     if (com.openclaw.assistant.BuildConfig.DEBUG) {
                         Log.d(TAG, "Starting speechManager.startListening()")
                     }
@@ -1039,6 +1074,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         when (result) {
                             is SpeechResult.Ready -> {
+                                if (startedForVoiceSession && voiceSession.isOpen) {
+                                    voiceSession.markListening()
+                                }
                                 _uiState.update {
                                     it.copy(
                                         isListening = true,
@@ -1166,28 +1204,54 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val token = voiceSession.currentToken() ?: return
 
         // Release the microphone before the new language is applied.
-        lastInputWasVoice = false
-        listeningJob?.cancel()
-        listeningJob = null
-        runCatching { speechManager.destroy() }
-        _uiState.update { it.copy(isListening = false, partialText = "", voiceInputLevel = 0f) }
+        releaseVoiceCapture()
+        _uiState.update { it.copy(partialText = "") }
 
         viewModelScope.launch {
             kotlinx.coroutines.delay(350)
             if (!voiceSession.isOpen || !voiceSession.isCurrent(token)) return@launch
             if (!_uiState.value.voiceModeActive) return@launch
-            startListeningInternal(initialDelayMs = 200L, forceRestart = true)
+            startListeningInternal(initialDelayMs = 200L, forceRestart = true, requireOpenSession = true)
         }
     }
 
     fun stopListening() {
-        lastInputWasVoice = false // User manually stopped
-        listeningJob?.cancel()
+        releaseVoiceCapture()
         voiceCues.stop()
-        _uiState.update { it.copy(isListening = false, voiceInputLevel = 0f) }
-        releaseWakeLock()
         sendResumeBroadcast()
     }
+
+    /**
+     * Releases the microphone capture owned by this ViewModel.
+     *
+     * It is idempotent: a cancelled job plus a released recognizer can be
+     * asked to stop again without a second release.
+     */
+    private fun releaseVoiceCapture() {
+        lastInputWasVoice = false // User manually stopped
+        listeningJob?.cancel()
+        listeningJob = null
+        runCatching { speechManager.stopListening() }
+        _uiState.update { it.copy(isListening = false, voiceInputLevel = 0f, partialText = "") }
+        releaseWakeLock()
+    }
+
+    /**
+     * Called by the chat screen when its Activity is destroyed.
+     *
+     * This is the last chance to close the microphone: the ViewModel can
+     * outlive the screen, so no callback may keep listening after this point.
+     */
+    fun onHostDestroyed() {
+        if (voiceSession.isOpen || _uiState.value.voiceModeActive) {
+            setVoiceModeActive(false)
+        } else {
+            releaseVoiceCapture()
+        }
+    }
+
+    /** Current Voice Mode session state, for the screen and for tests. */
+    fun voiceSessionState(): VoiceSessionGuard.State = voiceSession.state
 
     /** Called by the chat screen when Voice Mode opens or closes. */
     fun setContinuousVoiceLoop(enabled: Boolean) {
@@ -1202,6 +1266,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun muteVoiceMic() {
         _uiState.update { it.copy(isVoiceMicMuted = true) }
         stopListening()
+        voiceSession.markIdle()
     }
 
     fun unmuteVoiceMic() {
@@ -1209,7 +1274,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.isSpeaking || _uiState.value.isPreparingSpeech) {
             interruptAndListen()
         } else {
-            startListening()
+            startListeningInternal(
+                initialDelayMs = 500L,
+                forceRestart = false,
+                requireOpenSession = _uiState.value.voiceModeActive,
+            )
         }
     }
 
@@ -1229,17 +1298,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         // Closing Voice Mode ends the session before anything else runs, so a
         // late reply, cue or queued sentence cannot reach the next session.
+        // requestStop() answers true only once per session, so a second close
+        // request releases nothing again.
+        val wasActive = _uiState.value.voiceModeActive || voiceSession.isOpen
+        voiceSession.requestStop()
         val closeResult = voiceSession.close()
-        _uiState.update { it.copy(voiceModeActive = false, isVoiceMicMuted = false, voiceInputLevel = 0f) }
+        _uiState.update {
+            it.copy(
+                voiceModeActive = false,
+                isVoiceMicMuted = false,
+                voiceInputLevel = 0f,
+                isListening = false,
+            )
+        }
 
-        // Release the microphone and the recognizer.
-        lastInputWasVoice = false
-        listeningJob?.cancel()
-        listeningJob = null
-        runCatching { speechManager.destroy() }
-
-        // Stop TTS, queued speech segments, waiting cues and audio focus.
-        stopSpeaking()
+        if (wasActive) {
+            // Release the microphone and the recognizer, then the reply voice,
+            // queued speech segments, waiting cues and audio focus.
+            releaseVoiceCapture()
+            stopSpeaking()
+        }
 
         // Cancel only a request that this Voice Mode session started.
         if (closeResult.cancelVoiceRequest) {
@@ -1318,7 +1396,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 ) {
                     // Explicit cleanup and wait briefly to avoid picking up TTS echo
-                    speechManager.destroy()
+                    speechManager.stopListening()
                     kotlinx.coroutines.delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
 
                     // Restart listening only if the guard and loop state still allow it
@@ -1331,7 +1409,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             lastInputWasVoice = lastInputWasVoice,
                         )
                     ) {
-                        startListeningInternal(initialDelayMs = 0L, forceRestart = true)
+                        startListeningInternal(
+                            initialDelayMs = 0L,
+                            forceRestart = true,
+                            requireOpenSession = voiceSession.isOpen,
+                        )
                     }
                 } else {
                     // Conversation ended
@@ -1451,7 +1533,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         voiceCues.stop()
         _uiState.update { it.copy(isSpeaking = false, isPreparingSpeech = false) }
         if (resumeLoop) {
-            startListeningInternal(initialDelayMs = INTERRUPT_LISTEN_DELAY_MS, forceRestart = true)
+            startListeningInternal(
+                initialDelayMs = INTERRUPT_LISTEN_DELAY_MS,
+                forceRestart = true,
+                requireOpenSession = voiceSession.isOpen,
+            )
         } else {
             releaseWakeLock()
             sendResumeBroadcast()
@@ -1482,7 +1568,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         speakingJob = null
         cancelStreamingSpeech()
         voiceCues.stop()
-        speechManager.destroy()
+        speechManager.stopListening()
         _uiState.update {
             it.copy(
                 isListening = false,
@@ -1494,7 +1580,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         sendPauseBroadcast()
-        startListeningInternal(initialDelayMs = INTERRUPT_LISTEN_DELAY_MS, forceRestart = true)
+        startListeningInternal(
+            initialDelayMs = INTERRUPT_LISTEN_DELAY_MS,
+            forceRestart = true,
+            requireOpenSession = voiceSession.isOpen,
+        )
     }
 
     // REMOVED private fun addMessage because we now flow from DB
@@ -1693,7 +1783,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         cancelWaitPhraseTimer()
         stopThinkingSound()
         stopAuxiliarySpeech()
-        getApplication<Application>().unregisterReceiver(interruptReceiver)
+        voiceSession.close()
+        listeningJob?.cancel()
+        listeningJob = null
+        runCatching { getApplication<Application>().unregisterReceiver(interruptReceiver) }
         speechManager.destroy()
         cancelStreamingSpeech()
         voiceCues.release()

@@ -1,25 +1,33 @@
 package com.openclaw.assistant.speech
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import java.util.Locale
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /**
- * Speech Recognition Manager
+ * Speech Recognition Manager.
+ *
+ * One manager owns at most one microphone capture at a time. The capture is
+ * tracked by [MicrophoneCapture], so:
+ *  - [stopListening] cancels and destroys the platform recognizer at once,
+ *    on the main thread, and repeated calls release nothing twice;
+ *  - a callback from a closed capture can neither emit a result nor restart
+ *    the microphone;
+ *  - a stale flow that closes after a newer start cannot release or clear the
+ *    new recognizer.
  */
 class SpeechRecognizerManager(private val context: Context) {
 
@@ -68,7 +76,18 @@ class SpeechRecognizerManager(private val context: Context) {
         }
     }
 
-    private var recognizer: SpeechRecognizer? = null
+    private class ActiveCapture(
+        val handle: MicrophoneCapture.Handle,
+        val recognizer: SpeechRecognizer,
+    )
+
+    private val captureGuard = MicrophoneCapture()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** The recognizer that holds the microphone now, if any. */
+    @Volatile
+    private var activeCapture: ActiveCapture? = null
+
     private var foregroundContextRef: WeakReference<Context>? = null
 
     fun attachForegroundContext(context: Context) {
@@ -85,6 +104,10 @@ class SpeechRecognizerManager(private val context: Context) {
     private fun recognitionContext(): Context {
         return foregroundContextRef?.get() ?: context
     }
+
+    /** Current capture state, exposed for diagnostics and tests. */
+    val captureState: MicrophoneCapture.State
+        get() = captureGuard.state
 
     /**
      * Check if speech recognition is available
@@ -104,58 +127,57 @@ class SpeechRecognizerManager(private val context: Context) {
     fun startListening(language: String? = null, silenceTimeoutMs: Long = 2500L): Flow<SpeechResult> = callbackFlow {
         val langConfig = resolveRecognitionConfig(language, Build.VERSION.SDK_INT)
 
-        android.util.Log.e(
-            "SpeechRecognizerManager",
-            "startListening called, explicit=${langConfig.extraLanguage}, isAuto=${langConfig.isAuto}, autoDetect=${langConfig.enableLanguageDetection}, isAvailable=${isAvailable()}"
-        )
-
-        // Always destroy and recreate recognizer to avoid race condition
-        // between awaitClose cancel() and new startListening()
-        withContext(Dispatchers.Main) {
-            if (recognizer != null) {
-                android.util.Log.d("SpeechRecognizerManager", "Destroying previous recognizer before recreation")
-                try {
-                    recognizer?.destroy()
-                } catch (e: Exception) {
-                    android.util.Log.w("SpeechRecognizerManager", "Failed to destroy previous recognizer", e)
-                }
-                recognizer = null
-            }
-            val recognitionContext = recognitionContext()
-            if (SpeechRecognizer.isRecognitionAvailable(recognitionContext)) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(recognitionContext)
-                android.util.Log.d("SpeechRecognizerManager", "Created new recognizer instance")
-            }
+        // One explicit start replaces any capture that is still open, so two
+        // recognizers can never hold the microphone at the same time.
+        stopListening()
+        val handle = captureGuard.begin()
+        if (handle == null) {
+            android.util.Log.w("SpeechRecognizerManager", "A capture is still open, refusing to start a second one")
+            trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_speech_busy)))
+            close()
+            return@callbackFlow
         }
 
+        val recognizer = withContext(Dispatchers.Main) { createRecognizer() }
         if (recognizer == null) {
-            android.util.Log.e("SpeechRecognizerManager", "Failed to create recognizer, sending error")
+            captureGuard.finish(handle)
             trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_speech_client)))
             close()
             return@callbackFlow
         }
-        val currentRecognizer = recognizer!!
 
-        android.util.Log.d("SpeechRecognizerManager", "Setting recognition listener on recognizer")
+        activeCapture = ActiveCapture(handle, recognizer)
+        android.util.Log.d("SpeechRecognizerManager", "Capture started, isAuto=${langConfig.isAuto}")
+
+        fun emit(result: SpeechResult) {
+            // A late callback of a closed capture must not reach the collector
+            // and must not move the UI back to "listening".
+            if (captureGuard.canEmit(handle)) {
+                trySend(result)
+            }
+        }
+
         val events = object : RecognitionEvents {
             override fun onReadyForSpeech(params: Bundle?) {
                 android.util.Log.d("SpeechRecognizerManager", "onReadyForSpeech: recognizer is ready for input")
-                trySend(SpeechResult.Ready)
+                emit(SpeechResult.Ready)
             }
 
             override fun onBeginningOfSpeech() {
-                trySend(SpeechResult.Listening)
+                captureGuard.markListening(handle)
+                emit(SpeechResult.Listening)
             }
 
             override fun onRmsChanged(rmsdB: Float) {
-                trySend(SpeechResult.RmsChanged(rmsdB))
+                emit(SpeechResult.RmsChanged(rmsdB))
             }
 
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
                 android.util.Log.d("SpeechRecognizerManager", "onEndOfSpeech")
-                trySend(SpeechResult.Processing)
+                captureGuard.markProcessing(handle)
+                emit(SpeechResult.Processing)
             }
 
             override fun onError(error: Int) {
@@ -172,16 +194,15 @@ class SpeechRecognizerManager(private val context: Context) {
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> context.getString(com.openclaw.assistant.R.string.error_speech_input_timeout)
                     else -> context.getString(com.openclaw.assistant.R.string.error_speech_unknown, error)
                 }
-                
-                trySend(SpeechResult.Error(errorMessage, error))
-                
-                // For critical errors, force recreation of the recognizer
-                // Soft errors (No Match, Timeout) can reuse the instance for speed
-                val isSoftError = error == SpeechRecognizer.ERROR_NO_MATCH ||
-                                  error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
 
+                emit(SpeechResult.Error(errorMessage, error))
+
+                // Soft errors (No Match, Timeout) can reuse the instance for
+                // speed. Every other error releases the microphone now.
+                val isSoftError = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (!isSoftError) {
-                    destroy()
+                    releaseCapture(handle)
                 }
 
                 close()
@@ -191,20 +212,20 @@ class SpeechRecognizerManager(private val context: Context) {
                 android.util.Log.d("SpeechRecognizerManager", "onResults received")
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val confidence = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                
+
                 if (!matches.isNullOrEmpty()) {
                     val bestText = matches[0]
                     if (langConfig.isAuto) {
                         VoiceLanguage.detectBcp47Tag(bestText)?.let { detectedTag ->
-                            trySend(SpeechResult.DetectedLanguage(detectedTag))
+                            emit(SpeechResult.DetectedLanguage(detectedTag))
                         }
                     }
-                    trySend(SpeechResult.Result(
+                    emit(SpeechResult.Result(
                         text = bestText,
                         confidence = confidence?.getOrNull(0) ?: 0f,
                         alternatives = matches.drop(1)
                     ))
-                } else {
+                } else if (captureGuard.canEmit(handle)) {
                     trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_no_recognition_result), SpeechRecognizer.ERROR_NO_MATCH))
                 }
                 close()
@@ -213,7 +234,7 @@ class SpeechRecognizerManager(private val context: Context) {
             override fun onPartialResults(partialResults: Bundle?) {
                 val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if (!matches.isNullOrEmpty()) {
-                    trySend(SpeechResult.PartialResult(matches[0]))
+                    emit(SpeechResult.PartialResult(matches[0]))
                 }
             }
 
@@ -226,13 +247,13 @@ class SpeechRecognizerManager(private val context: Context) {
                 val tag = results?.getString(SpeechRecognizer.DETECTED_LANGUAGE)
                 android.util.Log.d("SpeechRecognizerManager", "onLanguageDetection: tag=$tag")
                 if (!tag.isNullOrBlank()) {
-                    trySend(SpeechResult.DetectedLanguage(tag))
+                    emit(SpeechResult.DetectedLanguage(tag))
                 }
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
         }
-        currentRecognizer.setRecognitionListener(PlatformRecognitionListener(events))
+        recognizer.setRecognitionListener(PlatformRecognitionListener(events))
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -262,62 +283,108 @@ class SpeechRecognizerManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
-            
+
             // Try hidden/unofficial extra to enforce minimum length if supported
             putExtra("android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", silenceTimeoutMs)
         }
 
         // Run on Main thread
-        android.util.Log.d("SpeechRecognizerManager", "Dispatching startListening(intent) to Main thread")
         withContext(Dispatchers.Main) {
-             try {
-                 android.util.Log.d("SpeechRecognizerManager", "Calling recognizer.startListening()")
-                 currentRecognizer.startListening(intent)
-             } catch (e: Exception) {
-                 android.util.Log.e("SpeechRecognizerManager", "startListening() failed", e)
-                 trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_start_failed, e.message)))
-                 close()
-             }
+            try {
+                recognizer.startListening(intent)
+            } catch (e: Exception) {
+                android.util.Log.e("SpeechRecognizerManager", "startListening() failed", e)
+                emit(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_start_failed, e.message)))
+                releaseCapture(handle)
+                close()
+            }
         }
 
         awaitClose {
-            android.util.Log.d("SpeechRecognizerManager", "awaitClose: flow closing, destroying recognizer")
-            // Destroy recognizer immediately on close to ensure clean state
-            // Next startListening() will create a fresh instance
-            @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-            kotlinx.coroutines.GlobalScope.launch(Dispatchers.Main) {
-                try {
-                    currentRecognizer.cancel()
-                    currentRecognizer.destroy()
-                } catch (e: Exception) {
-                    android.util.Log.w("SpeechRecognizerManager", "awaitClose cleanup failed", e)
-                }
-            }
-            recognizer = null
+            // The collector stopped (X button, activity destroy, new start).
+            // Release by handle only, so an old flow cannot touch a new capture.
+            releaseCapture(handle)
+        }
+    }
+
+    private fun createRecognizer(): SpeechRecognizer? {
+        val recognitionContext = recognitionContext()
+        if (!SpeechRecognizer.isRecognitionAvailable(recognitionContext)) return null
+        return try {
+            SpeechRecognizer.createSpeechRecognizer(recognitionContext)
+        } catch (e: Exception) {
+            android.util.Log.e("SpeechRecognizerManager", "Failed to create recognizer", e)
+            null
         }
     }
 
     /**
-     * Stop listening manually
+     * Stops the microphone become the capture becomes closed.
+     *
+     * Safe to call many times: only the call that still owns the recognizer
+     * cancels and destroys it. The handle is closed before the platform calls,
+     * so a queued callback can no longer emit a result.
      */
-    fun stopListening() { 
-        // No-op, flow cancellation triggers cleanup
+    fun stopListening() {
+        val capture = synchronized(this) {
+            val current = activeCapture ?: return
+            activeCapture = null
+            current
+        }
+        releaseCapture(capture.handle, capture)
     }
 
-    /**
-     * Completely destroy the recognizer resources
-     */
+    /** Alias of [stopListening]; kept for existing call sites. */
     fun destroy() {
-        val currentRecognizer = recognizer
-        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-        kotlinx.coroutines.GlobalScope.launch(Dispatchers.Main) {
+        stopListening()
+    }
+
+    private fun releaseCapture(handle: MicrophoneCapture.Handle, known: ActiveCapture? = null) {
+        val capture = synchronized(this) {
+            val current = activeCapture
+            if (current != null && current.handle.id == handle.id) {
+                activeCapture = null
+                current
+            } else {
+                null
+            }
+        } ?: known
+
+        // Finish the guard first: late callbacks are rejected from this moment.
+        val released = captureGuard.finish(handle)
+        if (!released) return
+        val recognizer = capture?.recognizer
+        if (recognizer != null) {
+            destroyRecognizer(recognizer)
+        }
+    }
+
+    private fun destroyRecognizer(recognizer: SpeechRecognizer) {
+        runOnMain {
             try {
-                currentRecognizer?.destroy()
+                recognizer.setRecognitionListener(null)
+            } catch (_: Exception) {
+            }
+            try {
+                // cancel() ends the capture session; destroy() frees the client.
+                recognizer.cancel()
             } catch (e: Exception) {
-                // Ignore
+                android.util.Log.w("SpeechRecognizerManager", "Recognizer cancel failed", e)
+            }
+            try {
+                recognizer.destroy()
+            } catch (e: Exception) {
+                android.util.Log.w("SpeechRecognizerManager", "Recognizer destroy failed", e)
             }
         }
-        recognizer = null
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
     }
 }
 

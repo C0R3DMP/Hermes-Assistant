@@ -15,9 +15,17 @@
 - [L-009] أعلم `Hermes Agent` في الوضع الصوتي بقدرات `Mobile Bridge` المفعّلة وبوابات الموافقة عبر `BridgeContextSummary`، ولا تسمح لاختبار الصوت المحلي (`Offline Voice Test`) بإجراء أي اتصال شبكة.
 - [L-010] نفّذ أوامر الجهاز الصوتية محلياً عبر `LocalVoiceIntentRouter` + `BridgeRegistry` قبل أي طلب LLM، واقبل فقط مطابقة كاملة للجملة مع قدرة موجودة فعلاً، وأعد أي سؤال شرح أو فشل تنفيذ إلى مسار LLM.
 - [L-011] أظهر للرد المحلي حالة مستقلة (`VoiceUiStatus.LOCAL`) وشارة على الفقاعة، واستخرج كل منطق الحالة إلى Kotlin نقي مختبَر، واعرض شرائح سريعة فقط لقدرات موجودة فعلاً في `BridgeRegistry`.
+- [L-013] امتلك الميكروفون في مالك واحد لكل مكون: `SpeechRecognizerManager` يُغلِق عبر `MicrophoneCapture` (handle لكل التقاط، `cancel()` ثم `destroy()` على الـ main، إغلاق مرة واحدة فقط)، و`VoiceSessionGuard` حالة صريحة (`requestStop` مرة واحدة)، ولا تسمح لأي `delay`/callback متأخر بإعادة تشغيل جلسة مغلقة (`requireOpenSession`).
 - [L-012] لا تربط قدرات القراءة الآمنة (`audio.volume.get`, `brightness.get`) بمجموعات `MobileBridgeConfig`: مرّر كل نتيجة كلام عبر `sendVoiceUtterance` → `LocalVoiceIntentDispatcher`، وأضف `LocalVoiceAvailability` حتى لا تصل الأوامر المحلية إلى LLM عند إيقاف مجموعات الـ Bridge، ووحّد أشكال النطق الشائعة (`كام`, `مستوي`) في `LocalVoiceIntentRouter`.
 
 ## Log
+
+### L-013 | 2026-12-13 | voice | unverified | الاستخدام: 1 | آخر استخدام: 2026-12-13
+**الخطأ:** مؤشر الميكروفون الأخضر يبقى ظاهراً بعد X أو إغلاق Voice Mode أو تدمير الشاشة، رغم أن الصوت يتوقف ظاهرياً.
+**السبب الجذري:** `SpeechRecognizerManager` أطلق `cancel/destroy` داخل `GlobalScope` (تنفيذ مؤجل) مع تصفير حقل `recognizer` فوراً، فبقي كائن قديم يملك جلسة الالتقاط، و`awaitClose` كان يصفّر الحقل فوق recognizer أحدث. كذلك `ChatActivity.onDestroy` لم يكن يغلق الجلسة (`onPause` يتخطى الإيقاف عندما تكون الجلسة نشطة)، و`OpenClawSession.onDestroy` لم يكن يوقف `listeningJob`.
+**القاعدة:** لكل مكوّن مالك واحد للميكروفون: أغلق الحارس أولاً (`MicrophoneCapture.handle`) ثم `setRecognitionListener(null)` + `cancel()` + `destroy()` على الـ main، مرة واحدة فقط، وبلا `GlobalScope`. أضف `requestStop()` مرة واحدة في `VoiceSessionGuard`، و`requireOpenSession` لأي إعادة تشغيل مؤجلة، واغلق الجلسة في `onDestroy` каждой شاشة.
+**متى تنطبق:** أي تعديل على `SpeechRecognizerManager.kt` أو `MicrophoneCapture.kt` أو `VoiceSessionGuard.kt` أو `ChatViewModel.setVoiceModeActive` أو `onDestroy` في `ChatActivity` / `OpenClawSession`.
+**التحقق:** `:app:compileStandardDebugKotlin` واختبارات JVM محلية؛ لم يُفحص المؤشر على جهاز.
 
 ### L-012 | 2026-12-13 | voice | verified | الاستخدام: 1 | آخر استخدام: 2026-12-13
 **الخطأ:** عبارة «كم مستوى الصوت» في Voice Mode وصلت إلى LLM (`skynode`) بدل التنفيذ المحلي.

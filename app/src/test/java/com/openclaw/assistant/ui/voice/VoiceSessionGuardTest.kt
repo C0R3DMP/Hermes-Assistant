@@ -91,6 +91,71 @@ class VoiceSessionGuardTest {
     }
 
     @Test
+    fun stateIsExplicitAndFollowsTheSessionLifecycle() {
+        val guard = VoiceSessionGuard()
+        assertEquals(VoiceSessionGuard.State.IDLE, guard.state)
+
+        guard.open()
+        assertEquals(VoiceSessionGuard.State.STARTING, guard.state)
+
+        guard.markListening()
+        assertEquals(VoiceSessionGuard.State.LISTENING, guard.state)
+
+        guard.markProcessing()
+        assertEquals(VoiceSessionGuard.State.PROCESSING, guard.state)
+
+        guard.markIdle()
+        assertEquals(VoiceSessionGuard.State.IDLE, guard.state)
+
+        assertTrue(guard.requestStop())
+        assertEquals(VoiceSessionGuard.State.STOPPING, guard.state)
+
+        guard.close()
+        assertEquals("a closed session stays closed", VoiceSessionGuard.State.CLOSED, guard.state)
+    }
+
+    @Test
+    fun repeatedStopRequestIsSafeAndHonoredOnlyOnce() {
+        val guard = VoiceSessionGuard()
+        guard.open()
+        guard.markListening()
+        val token = guard.beginRequest(fromVoiceMode = true)
+
+        assertTrue(guard.requestStop())
+        assertFalse("the second stop must not release resources again", guard.requestStop())
+        assertFalse("a stopping session cannot speak", guard.canSpeak(token))
+
+        guard.close()
+        assertFalse("stop after close is a no-op", guard.requestStop())
+        assertEquals(VoiceSessionGuard.State.CLOSED, guard.state)
+    }
+
+    @Test
+    fun stoppedSessionDoesNotRestartItself() {
+        val guard = VoiceSessionGuard()
+        val token = guard.open()
+        guard.requestStop()
+        guard.close()
+
+        assertFalse("no late callback may reopen a closed session", guard.isCurrent(token))
+        assertFalse(guard.canSpeak(token))
+        assertFalse(guard.isOpen)
+    }
+
+    @Test
+    fun newExplicitStartAfterCloseIsAllowed() {
+        val guard = VoiceSessionGuard()
+        guard.open()
+        guard.close()
+
+        val reopened = guard.open()
+
+        assertEquals(VoiceSessionGuard.State.STARTING, guard.state)
+        assertTrue(guard.isOpen)
+        assertTrue(guard.isCurrent(reopened))
+    }
+
+    @Test
     fun closedSessionCannotSpeakEvenBeforeARequestStarts() {
         val guard = VoiceSessionGuard()
         val token = guard.open()

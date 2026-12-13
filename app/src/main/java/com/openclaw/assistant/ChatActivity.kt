@@ -262,6 +262,10 @@ class ChatActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // The ViewModel can outlive this screen. Close the Voice Mode session
+        // and release the microphone here, so the privacy indicator turns off
+        // when the user leaves the chat.
+        viewModel.onHostDestroyed()
         viewModel.detachSpeechContext(this)
         super.onDestroy()
         // TTSManager is managed by ViewModel
@@ -727,6 +731,14 @@ fun ChatScreen(
                 }
             }
         }
+    // The ViewModel closes the session first (microphone off at once) and the
+    // sheet then finishes its slide-out before it leaves the screen.
+    LaunchedEffect(uiState.voiceModeActive, voiceModeOpen) {
+        if (voiceModeOpen && !uiState.voiceModeActive) {
+            kotlinx.coroutines.delay(260L)
+            voiceModeOpen = false
+        }
+    }
     if (voiceModeOpen) {
         VoiceModeOverlay(
             phase = voicePhase,
@@ -755,10 +767,10 @@ fun ChatScreen(
             onRetry = onStartListening,
             isLocalFastPathRunning = uiState.isLocalFastPathRunning,
             onClose = {
-                // The ViewModel closes the session: it cancels the voice
-                // request, stops speech, cues and the microphone.
+                // The ViewModel closes the session now: it cancels the voice
+                // request, stops speech, cues and the microphone. The sheet
+                // hides after its exit animation.
                 onVoiceModeChanged(false)
-                voiceModeOpen = false
             },
         )
     }

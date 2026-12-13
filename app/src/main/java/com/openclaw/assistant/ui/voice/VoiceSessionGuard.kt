@@ -13,6 +13,16 @@ package com.openclaw.assistant.ui.voice
  */
 class VoiceSessionGuard {
 
+    /** Explicit lifecycle of the one Voice Mode session. */
+    enum class State {
+        IDLE,
+        STARTING,
+        LISTENING,
+        PROCESSING,
+        STOPPING,
+        CLOSED,
+    }
+
     data class Token(val generation: Long)
 
     data class CloseResult(
@@ -24,8 +34,15 @@ class VoiceSessionGuard {
     private var open = false
     private var requestFromVoiceMode = false
 
+    @Volatile
+    private var sessionState = State.IDLE
+
     val isOpen: Boolean
         @Synchronized get() = open
+
+    /** Current explicit state. A closed session stays [State.CLOSED]. */
+    val state: State
+        @Synchronized get() = sessionState
 
     /** Opens a new session and invalidates every token from earlier sessions. */
     @Synchronized
@@ -33,7 +50,39 @@ class VoiceSessionGuard {
         generation++
         open = true
         requestFromVoiceMode = false
+        sessionState = State.STARTING
         return Token(generation)
+    }
+
+    /** The microphone of this session is open. */
+    @Synchronized
+    fun markListening() {
+        if (open && sessionState != State.STOPPING) sessionState = State.LISTENING
+    }
+
+    /** The session sent its turn and waits for the reply. */
+    @Synchronized
+    fun markProcessing() {
+        if (open && sessionState != State.STOPPING) sessionState = State.PROCESSING
+    }
+
+    /** The session is open but the microphone is muted. */
+    @Synchronized
+    fun markIdle() {
+        if (open && sessionState != State.STOPPING) sessionState = State.IDLE
+    }
+
+    /**
+     * Asks to stop the session resources. Returns true only for the first
+     * request of the current session, so the caller releases the microphone,
+     * the recognizer and the speech queue exactly one time.
+     */
+    @Synchronized
+    fun requestStop(): Boolean {
+        if (!open) return false
+        if (sessionState == State.STOPPING || sessionState == State.CLOSED) return false
+        sessionState = State.STOPPING
+        return true
     }
 
     /**
@@ -46,6 +95,7 @@ class VoiceSessionGuard {
         generation++
         open = false
         requestFromVoiceMode = false
+        sessionState = State.CLOSED
         return CloseResult(cancel)
     }
 
@@ -74,6 +124,7 @@ class VoiceSessionGuard {
     @Synchronized
     fun canSpeak(token: Token?): Boolean {
         if (token == null) return true
+        if (sessionState == State.STOPPING || sessionState == State.CLOSED) return false
         return open && token.generation == generation
     }
 

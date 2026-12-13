@@ -42,6 +42,18 @@
 - **الحراسة:** لا تغيير في `VoiceSessionGuard` / `ContinuousVoicePolicy` / `alreadyPersisted`، ولا طباعة نصوص كلام.
 - **بوابة الأدلة:** 36 اختبار JVM محلي (بما فيها اختبار يثبت أن «كم مستوى الصوت» لا يلمس الشبكة مع مجموعات Bridge فارغة) + `android-ci.yml` على `main`.
 
+### Milestone 3.2 — إصلاح دورة حياة الميكروفون + إعادة تصميم Voice Mode — منفَّذ (بانتظار جهاز)
+- **السبب الجذري للمؤشر الأخضر:** `SpeechRecognizerManager` كان يطلق `cancel/destroy` داخل `GlobalScope` (تنفيذ مؤجل وغير مرتب)، ويصفّر حقل `recognizer` فوراً، فيبقى كائن قديم يملك جلسة التقاط. كما أن `ChatActivity.onDestroy` لم يكن يغلق جلسة Voice Mode (و`onPause` يتخطى الإيقاف عندما تكون الجلسة نشطة)، و`OpenClawSession.onDestroy` لم يكن يوقف `listeningJob` ولا يدمر الـ recognizer.
+- **الإصلاح:**
+  - `speech/MicrophoneCapture.kt` — مالك نقي واحد لكل التقاط: handle، رفض `canEmit` بعد الإغلاق، وإغلاق مرة واحدة فقط.
+  - `SpeechRecognizerManager` — `stopListening()` حقيقي: إغلاق الحارس أولاً ثم `setRecognitionListener(null)` + `cancel()` + `destroy()` على الـ main، بلا `GlobalScope`، ولا يحذف إلا الـ recognizer الذي يملكه الـ handle.
+  - `VoiceSessionGuard` — حالة صريحة (IDLE/STARTING/LISTENING/PROCESSING/STOPPING/CLOSED) و`requestStop()` مرة واحدة، و`canSpeak` ترفض أثناء STOPPING.
+  - `ChatViewModel` — `releaseVoiceCapture()` واحدة، `onHostDestroyed()`، و`requireOpenSession` يمنع أي إعادة تشغيل متأخرة.
+  - `ChatActivity.onDestroy` → `onHostDestroyed()`، و`OpenClawSession.onDestroy` يغلق الجلسة ويحرر الموارد.
+- **الواجهة:** Bottom Sheet منزلق (scrim + حواف علوية 30dp)، كرة صوتية واحدة بهالة ناعمة (تنفّس/استماع بمستوى RMS الحقيقي/معالجة/تحدث/خطأ)، نص مختصر، وأزرار عائمة 48–72dp بلا حدود متداخلة.
+- **RTL:** `VoiceTextDirectionResolver` يحدد اتجاه كل عنصر نص من نصّه فقط؛ الإنجليزية والتركية LTR والعربية RTL، والقوائم/الأيقونات تبقى LTR.
+- **التحقق:** اختبارات JVM جديدة (`MicrophoneCaptureTest`, `VoiceTextDirectionTest`, `VoiceLifecycleReleaseTest`, إضافات `VoiceSessionGuardTest`) + `android-ci.yml`. لم تُجرَّب على جهاز.
+
 ## قواعد العمل في هذه الجلسة
 1. اقرأ `LESSONS.md` قبل أي تعديل.
 2. Investigate before edit: لا تفترض وجود قدرة في الـ Bridge.
