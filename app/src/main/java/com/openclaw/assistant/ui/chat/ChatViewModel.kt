@@ -29,8 +29,11 @@ import com.openclaw.assistant.speech.VoiceCue
 import com.openclaw.assistant.speech.VoiceCuePlayer
 import com.openclaw.assistant.speech.StreamingSpeechCoordinator
 import com.openclaw.assistant.ui.voice.ContinuousVoicePolicy
+import com.openclaw.assistant.ui.voice.LocalFastPathOutcome
+import com.openclaw.assistant.ui.voice.LocalVoiceIntentDispatcher
 import com.openclaw.assistant.ui.voice.VoiceSessionGuard
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -552,6 +555,55 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             null
         }
 
+        // A short on-device command must answer without network or LLM credit.
+        // Anything that is not a clear command goes down the normal LLM path.
+        if (lastInputWasVoice && _uiState.value.attachments.isEmpty()) {
+            val app = getApplication<Application>()
+            val dispatcher = buildLocalVoiceFastPath(app)
+            viewModelScope.launch {
+                val outcome = dispatcher.handle(text)
+                if (com.openclaw.assistant.BuildConfig.DEBUG) {
+                    // Never log the spoken text itself.
+                    Log.d(TAG, "Voice fast path outcome=$outcome")
+                }
+            }
+            return
+        }
+
+        sendToBackend(text)
+    }
+
+    /**
+     * Runs the local fast path for one utterance. The reply is delivered through
+     * [afterResponseReceived] so VoiceSessionGuard, the continuous voice loop and
+     * the speech provider behave exactly like a backend reply.
+     */
+    private fun buildLocalVoiceFastPath(app: Application): LocalVoiceIntentDispatcher {
+        val registry = com.openclaw.assistant.bridge.BridgeRegistry()
+        val config = com.openclaw.assistant.bridge.MobileBridgeConfig.getInstance(app)
+        return LocalVoiceIntentDispatcher(
+            availableCapabilities = {
+                runCatching {
+                    registry.visible(app, config.allowedCapabilityGroups.value)
+                        .map { capability -> capability.name }
+                        .toSet()
+                }.getOrDefault(emptySet())
+            },
+            executeCapability = { name, arguments ->
+                withContext(Dispatchers.IO) {
+                    registry.byName(name)?.execute(app, arguments)
+                }
+            },
+            persistTurn = { turn, isUser -> chatRepository.addMessage(currentChatSessionId(), turn, isUser) },
+            deliverReply = { reply -> afterResponseReceived(reply) },
+            fallbackToLlm = { utterance -> sendToBackend(utterance) },
+        )
+    }
+
+    private fun currentChatSessionId(): String =
+        _currentSessionId.value ?: settings.sessionId.ifBlank { "agentvoice-chat" }
+
+    private fun sendToBackend(text: String) {
         if (shouldUseNodeChatForCurrentTarget()) {
             // Check gateway health before sending; if not ready, show a clear error
             // instead of letting the message silently fail inside ChatController.

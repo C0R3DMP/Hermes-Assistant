@@ -13,6 +13,7 @@
 
 - [L-008] احصر معماريات NDK في debug على `arm64-v8a` و`armeabi-v7a` افتراضياً (مع `-PBUILD_ALL_ABIS=true` عند الحاجة للمحاكيات) وفعّل `isShrinkResources = true` مع قواعد Kotlinx Serialization في `release`.
 - [L-009] أعلم `Hermes Agent` في الوضع الصوتي بقدرات `Mobile Bridge` المفعّلة وبوابات الموافقة عبر `BridgeContextSummary`، ولا تسمح لاختبار الصوت المحلي (`Offline Voice Test`) بإجراء أي اتصال شبكة.
+- [L-010] نفّذ أوامر الجهاز الصوتية محلياً عبر `LocalVoiceIntentRouter` + `BridgeRegistry` قبل أي طلب LLM، واقبل فقط مطابقة كاملة للجملة مع قدرة موجودة فعلاً، وأعد أي سؤال شرح أو فشل تنفيذ إلى مسار LLM.
 
 ## Log
 
@@ -63,6 +64,12 @@
 **السبب الجذري:** عدم تقييد `abiFilters` في `app/build.gradle.kts` وعدم تفعيل `isShrinkResources = true` في `release`.
 **القاعدة:** احصر `abiFilters` في `debug` على `arm64-v8a` و`armeabi-v7a` ما لم يُمرر `-PBUILD_ALL_ABIS=true`، وفعّل `isMinifyEnabled = true` و`isShrinkResources = true` في `release` مع قواعد ProGuard لـ Vosk وKotlinx Serialization وOkHttp وCompose.
 **متى تنطبق:** أي تعديل على `app/build.gradle.kts` أو `app/proguard-rules.pro`.
+
+### L-010 | 2026-12-13 | voice | pending-ci | الاستخدام: 0 | آخر استخدام: -
+**الخطأ:** كل أمر صوتي قصير (مثل «كم مستوى الصوت») كان يذهب إلى الـ LLM، فيتعطل عند غياب الاتصال أو رصيد المزوّد رغم أن الجهاز يستطيع تنفيذه فوراً.
+**السبب الجذري:** عدم وجود طبقة توجيه محلية قبل `sendToBackend`، والاعتماد الكامل على `PrimaryBackendDispatcher` لكل نص نهائي من STT.
+**القاعدة:** أضف موجّهاً نقياً (`LocalVoiceIntentRouter`) يطابق الجملة كاملة قبل الشبكة، واربطه بقدرات `BridgeRegistry` المتاحة فقط، واحفظ الدورين في `ChatRepository` وسلّم الرد عبر `afterResponseReceived` (لاحترام `VoiceSessionGuard` و`ContinuousVoicePolicy`)، وأعد الأسئلة العامة والفشل إلى مسار LLM.
+**متى تنطبق:** أي تعديل على مسار `SpeechResult.Result` أو `sendMessage` في `ChatViewModel` أو إضافة قدرة جديدة في الـ Bridge.
 
 ### L-009 | 2026-12-12 | bridge | unverified | الاستخدام: 0 | آخر استخدام: -
 **الخطأ:** عدم وعي `Hermes Agent` في الوضع الصوتي بقدرات `Mobile Bridge` المتاحة على الهاتف، وغياب أداة فحص صوتي محلي معزول عن الشبكة.
