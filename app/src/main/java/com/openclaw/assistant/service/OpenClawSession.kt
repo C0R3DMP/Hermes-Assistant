@@ -566,7 +566,7 @@ class OpenClawSession(
                         android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 }
 
-                val listenResult = withTimeoutOrNull(30_000L) {
+                val listenResult = withTimeoutOrNull(120_000L) {
                     speechManager.startListening(effectiveLanguage, settings.speechSilenceTimeout).collect { result ->
                         if (!voiceSession.isCurrent(sessionToken) || !voiceSession.isOpen) return@collect
                         when (result) {
@@ -627,7 +627,7 @@ class OpenClawSession(
                                     Log.d(TAG, "Graceful silence timeout in continuous loop (code=${result.code}), restarting listening...")
                                     speechManager.destroy()
                                     delay(300)
-                                } else if (isTimeout && settings.continuousMode && elapsed < 10000) {
+                                } else if (isTimeout && settings.continuousVoiceLoop && elapsed < 10000) {
                                     Log.d(TAG, "Speech timeout within 10s window ($elapsed ms), retrying...")
                                 } else if (
                                     result.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||

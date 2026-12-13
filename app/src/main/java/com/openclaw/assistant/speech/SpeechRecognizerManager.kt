@@ -146,7 +146,9 @@ class SpeechRecognizerManager(private val context: Context) {
             return@callbackFlow
         }
 
-        activeCapture = ActiveCapture(handle, recognizer)
+        synchronized(this) {
+            activeCapture = ActiveCapture(handle, recognizer)
+        }
         android.util.Log.d("SpeechRecognizerManager", "Capture started, isAuto=${langConfig.isAuto}")
 
         fun emit(result: SpeechResult) {
@@ -281,11 +283,14 @@ class SpeechRecognizerManager(private val context: Context) {
             }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            // Silence tuning. These values only hint the provider: Android does not
+            // guarantee that every recognition service honors them, and some
+            // services impose their own endpointing. Keeping both silence lengths
+            // at the requested timeout avoids a shorter "possibly complete"
+            // threshold from finalizing a turn during a short clause pause.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
-
-            // Try hidden/unofficial extra to enforce minimum length if supported
-            putExtra("android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", silenceTimeoutMs)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, silenceTimeoutMs)
         }
 
         // Run on Main thread
@@ -398,7 +403,11 @@ class SpeechRecognizerManager(private val context: Context) {
                 }
             }
             try {
-                latch.await()
+                // Never wait forever: a stalled main thread must not deadlock the
+                // caller or leave a capture half-released.
+                if (!latch.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    android.util.Log.w("SpeechRecognizerManager", "Timed out waiting for recognizer release on the main thread")
+                }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
