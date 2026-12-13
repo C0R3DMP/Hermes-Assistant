@@ -29,7 +29,7 @@
   - `ui/chat/MessageOrigin.kt` — مصدر الرسالة (`USER` / `LOCAL` / `LLM`) وسجل الردود المحلية الأخيرة (محصور في 20)، ومؤشر الاتصال (`CONNECTED` / `LOCAL_ONLY`).
 - **الواجهة:** `state_local_executing` + `voice_hint_local`، شارة ⚡ Local على فقاعة الرد المحلي، صف شرائح فوق شريط الإدخال (يظهر عندما يكون الحقل فارغًا)، مؤشر «Online / Local mode» في الـ TopBar، أهداف لمس 48dp للغة وLoop، و`WindowInsets.safeDrawing` في الـ Overlay.
 - **حراسة:** لا تغيير في `VoiceSessionGuard` أو `ContinuousVoicePolicy` أو `alreadyPersisted`، ولا طباعة نصوص كلام في Logcat.
-- **الحالة:** ترجمة واختبارات JVM المحلية ناجحة (35 اختباراً)؛ بانتظار CI وتجربة الجهاز.
+- **الحالة:** CI ناجح على `94ef7ca` (run 49089805830): `Run unit tests` + `Build debug APK` + `Upload the APK`. لا تجربة جهاز بعد.
 
 ## قواعد العمل في هذه الجلسة
 1. اقرأ `LESSONS.md` قبل أي تعديل.
