@@ -75,7 +75,7 @@ fun VoiceOrb(
     val transition = rememberInfiniteTransition(label = "rose_motion")
     // Layer rotation speeds differ by state.
     val baseSpeed = when (phase) {
-        VoicePhase.PROCESSING -> 2200
+        VoicePhase.THINKING -> 2200
         VoicePhase.LISTENING -> 6000
         VoicePhase.SPEAKING -> 9000
         VoicePhase.ERROR -> 18000
@@ -115,7 +115,7 @@ fun VoiceOrb(
     val redIntensity = when (phase) {
         VoicePhase.LISTENING -> 0.55f + 0.45f * level
         VoicePhase.SPEAKING -> 0.45f + 0.25f * pulse
-        VoicePhase.PROCESSING -> 0.6f + 0.25f * breath
+        VoicePhase.THINKING -> 0.6f + 0.25f * breath
         VoicePhase.ERROR -> 0.35f
         VoicePhase.IDLE -> 0.30f + 0.25f * breath
     }
@@ -250,7 +250,7 @@ fun VoiceOrb(
             }
 
             // Scanning arc while processing.
-            if (phase == VoicePhase.PROCESSING) {
+            if (phase == VoicePhase.THINKING) {
                 val arcR = r * 0.5f
                 rotate(degrees = scan, pivot = center) {
                     drawArc(
