@@ -48,4 +48,52 @@ class SpeechRecognizerManagerTest {
         assertEquals("tr-TR", VoiceLanguage.detectBcp47Tag("Merhaba bugün nasılsın"))
         assertEquals("en-US", VoiceLanguage.detectBcp47Tag("How are you"))
     }
+
+    @Test
+    fun autoModeOnApi33PlusAllowsArabicTurkishAndEnglishDetection() {
+        val cfg = SpeechRecognizerManager.resolveRecognitionConfig(language = null, sdkInt = 34)
+        assertEquals(listOf("ar-SA", "tr-TR", "en-US"), cfg.allowedDetectionLanguages)
+        assertTrue(cfg.enableLanguageDetection)
+        assertTrue(cfg.enableLanguageSwitch)
+    }
+
+    @Test
+    fun explicitArabicDisablesDetectionAndForcesArabic() {
+        val cfg = SpeechRecognizerManager.resolveRecognitionConfig(language = "ar-SA", sdkInt = 34)
+        assertFalse(cfg.isAuto)
+        assertEquals("ar-SA", cfg.extraLanguage)
+        assertFalse(cfg.enableLanguageDetection)
+        assertTrue(cfg.allowedDetectionLanguages.isEmpty())
+    }
+
+    @Test
+    fun explicitTurkishDisablesDetectionAndForcesTurkish() {
+        val cfg = SpeechRecognizerManager.resolveRecognitionConfig(language = "tr-TR", sdkInt = 34)
+        assertFalse(cfg.isAuto)
+        assertEquals("tr-TR", cfg.extraLanguage)
+        assertFalse(cfg.enableLanguageDetection)
+        assertTrue(cfg.allowedDetectionLanguages.isEmpty())
+    }
+
+    @Test
+    fun explicitEnglishDisablesDetectionAndForcesEnglish() {
+        val cfg = SpeechRecognizerManager.resolveRecognitionConfig(language = "en-US", sdkInt = 34)
+        assertFalse(cfg.isAuto)
+        assertEquals("en-US", cfg.extraLanguage)
+        assertFalse(cfg.enableLanguageDetection)
+        assertTrue(cfg.allowedDetectionLanguages.isEmpty())
+    }
+
+    @Test
+    fun emptyRecognitionTextYieldsNoLanguageTag() {
+        assertNull(VoiceLanguage.detectBcp47Tag(""))
+        assertNull(VoiceLanguage.detectBcp47Tag("   "))
+    }
+
+    @Test
+    fun voiceLanguageDetectsEachSupportedLanguage() {
+        assertEquals(VoiceLanguage.SpokenLanguage.ARABIC, VoiceLanguage.detect("مرحبا"))
+        assertEquals(VoiceLanguage.SpokenLanguage.TURKISH, VoiceLanguage.detect("Merhaba"))
+        assertEquals(VoiceLanguage.SpokenLanguage.ENGLISH, VoiceLanguage.detect("Hello"))
+    }
 }

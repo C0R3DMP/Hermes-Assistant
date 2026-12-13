@@ -62,14 +62,15 @@ import com.openclaw.assistant.R
  * Obsidian AI palette for the dark Voice Mode sheet and Chat UI.
  */
 object VoiceSkin {
-    val BackgroundTop = Color(0xFF0B0E14)
-    val BackgroundBottom = Color(0xFF131824)
+    val BackgroundTop = Color(0xFF000000)
+    val BackgroundBottom = Color(0xFF05060A)
     val Surface = Color(0xFF131824)
     val GlassSurface = Color(0xFF161C2B)
     val Border = Color(0xFF263248)
     val Primary = Color(0xFF2563EB)
 
-    val Listening = Color(0xFF38BDF8)
+    val RoseRed = Color(0xFFFF1744)
+    val Listening = Color(0xFFFF1744)
     val Violet = Color(0xFF818CF8)
     val Thinking = Color(0xFFF59E0B)
     val Speaking = Color(0xFF34D399)

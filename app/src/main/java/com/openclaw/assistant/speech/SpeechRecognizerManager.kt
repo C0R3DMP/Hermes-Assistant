@@ -359,8 +359,17 @@ class SpeechRecognizerManager(private val context: Context) {
         }
     }
 
+    /**
+     * Releases the platform recognizer synchronously.
+     *
+     * The recognizer must be cancelled and destroyed before a new one is
+     * created, otherwise two recognizers can briefly share the microphone and
+     * recognition silently fails. When this is called off the main thread the
+     * call blocks until the main thread has finished cancelling and destroying,
+     * so callers (and especially [startListening]) never race the old release.
+     */
     private fun destroyRecognizer(recognizer: SpeechRecognizer) {
-        runOnMain {
+        val action = {
             try {
                 recognizer.setRecognitionListener(null)
             } catch (_: Exception) {
@@ -377,15 +386,25 @@ class SpeechRecognizerManager(private val context: Context) {
                 android.util.Log.w("SpeechRecognizerManager", "Recognizer destroy failed", e)
             }
         }
-    }
-
-    private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            block()
+            action()
         } else {
-            mainHandler.post(block)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    action()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            try {
+                latch.await()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
+
 }
 
 /**
