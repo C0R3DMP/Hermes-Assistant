@@ -62,6 +62,19 @@ object LocalVoiceIntentRouter {
 
     private val TRAILING_PUNCTUATION = Regex("[\\s?!؟.،؛;:…]+$")
 
+    /**
+     * Speech recognizers do not always return the written form. Common Arabic
+     * variants must still reach the router, or the sentence goes to the LLM.
+     * Applied to the recognized text only, never to a keyword inside a word.
+     */
+    private val SPEECH_ALIASES = listOf(
+        Regex("[\u064B-\u065F\u0670]") to "", // diacritics
+        Regex("\u0640") to "", // tatweel
+        Regex("(^|\\s)كام(?=\\s|$)") to "\$1كم",
+        Regex("(^|\\s)مستوي(?=\\s|$)") to "\$1مستوى",
+        Regex("(^|\\s)مستوا(?=\\s|$)") to "\$1مستوى",
+    )
+
     /** Questions that ask for an explanation are never device commands. */
     private val EXPLANATION_MARKERS = listOf(
         "كيف", "لماذا", "اشرح", "شرح", "هل يمكن", "هل ينفع", "ما هي أفضل", "ما أفضل",
@@ -267,6 +280,9 @@ object LocalVoiceIntentRouter {
             .replace(TRAILING_PUNCTUATION, "")
             .replace(Regex("\\s+"), " ")
             .trim()
+        for ((pattern, replacement) in SPEECH_ALIASES) {
+            text = text.replace(pattern, replacement)
+        }
         // Polite prefixes are compared without case, so "Please" also strips.
         for (i in 0..2) {
             val lower = text.lowercase(Locale.ROOT)

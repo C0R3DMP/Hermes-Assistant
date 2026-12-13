@@ -586,6 +586,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * One final speech result from Voice Mode.
+     *
+     * It always marks the turn as voice and goes through [sendMessage], which
+     * calls [LocalVoiceIntentDispatcher] before any network or LLM call. A
+     * device command therefore never leaves the phone, even when another voice
+     * flag was reset while the recognizer was open.
+     */
+    fun sendVoiceUtterance(text: String) {
+        if (text.isBlank()) return
+        lastInputWasVoice = true
+        sendMessage(text)
+    }
+
+    /**
      * Runs a quick-action chip from the chat screen.
      *
      * The chip text is a full command that [LocalVoiceIntentRouter] matches, so
@@ -604,13 +618,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Capability names the Mobile Bridge can run now. */
+    /**
+     * Capability names the local voice path can run now.
+     *
+     * Bridge-visible capabilities plus the permission-free readers, so a
+     * spoken volume or brightness question never leaves the phone.
+     */
     private fun readAvailableCapabilities(app: Application): Set<String> = runCatching {
-        com.openclaw.assistant.bridge.BridgeRegistry()
+        val bridgeVisible = com.openclaw.assistant.bridge.BridgeRegistry()
             .visible(app, com.openclaw.assistant.bridge.MobileBridgeConfig.getInstance(app).allowedCapabilityGroups.value)
             .map { capability -> capability.name }
             .toSet()
-    }.getOrDefault(emptySet())
+        com.openclaw.assistant.ui.voice.LocalVoiceAvailability.resolve(bridgeVisible)
+    }.getOrDefault(com.openclaw.assistant.ui.voice.LocalVoiceAvailability.ALWAYS_LOCAL)
 
     /**
      * Runs the local fast path for one utterance. The reply is delivered through
@@ -623,10 +643,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return LocalVoiceIntentDispatcher(
             availableCapabilities = {
                 runCatching {
-                    registry.visible(app, config.allowedCapabilityGroups.value)
-                        .map { capability -> capability.name }
-                        .toSet()
-                }.getOrDefault(emptySet())
+                    com.openclaw.assistant.ui.voice.LocalVoiceAvailability.resolve(
+                        registry.visible(app, config.allowedCapabilityGroups.value)
+                            .map { capability -> capability.name }
+                            .toSet(),
+                    )
+                }.getOrDefault(com.openclaw.assistant.ui.voice.LocalVoiceAvailability.ALWAYS_LOCAL)
             },  // chip row and dispatcher share the same gate
             executeCapability = { name, arguments ->
                 withContext(Dispatchers.IO) {
@@ -1052,7 +1074,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 // One spoken turn must not be sent twice when the
                                 // recognizer emits a final result after a retry.
                                 if (!isDuplicateVoiceSubmission(result.text)) {
-                                    sendMessage(result.text)
+                                    sendVoiceUtterance(result.text)
                                 }
                             }
                             is SpeechResult.Error -> {

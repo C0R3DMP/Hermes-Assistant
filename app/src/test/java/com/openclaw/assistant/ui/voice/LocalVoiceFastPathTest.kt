@@ -114,6 +114,39 @@ class LocalVoiceFastPathTest {
     }
 
     @Test
+    fun arabicVolumeQuestionStaysLocalWhenTheBridgeGroupsAreOff() = runTest {
+        coEvery { executor.execute("audio.volume.get", any()) } returns buildJsonObject {
+            put("volume", 55)
+            put("max", 100)
+        }
+        // The bridge advertises nothing: every group is off, or the encrypted
+        // settings failed to load. "كم مستوى الصوت" must still answer here.
+        val capabilities = LocalVoiceAvailability.resolve(emptySet())
+
+        val outcome = dispatcher(capabilities).handle("كم مستوى الصوت")
+
+        assertEquals(LocalFastPathOutcome.HANDLED, outcome)
+        verify(exactly = 0) { llm.send(any()) }
+        assertTrue(delivered.first().contains("55"))
+    }
+
+    @Test
+    fun speechVariantsOfTheVolumeQuestionNeverReachTheNetwork() = runTest {
+        coEvery { executor.execute("audio.volume.get", any()) } returns buildJsonObject {
+            put("volume", 30)
+            put("max", 100)
+        }
+        val capabilities = LocalVoiceAvailability.resolve(emptySet())
+
+        for (utterance in listOf("كام مستوى الصوت", "كم مستوي الصوت", "كم مستوى الصوت؟")) {
+            val outcome = dispatcher(capabilities).handle(utterance)
+            assertEquals(utterance, LocalFastPathOutcome.HANDLED, outcome)
+        }
+
+        verify(exactly = 0) { llm.send(any()) }
+    }
+
+    @Test
     fun thrownBridgeErrorFallsBackToTheLlm() = runTest {
         coEvery { executor.execute(any(), any()) } throws IllegalStateException("bridge down")
 

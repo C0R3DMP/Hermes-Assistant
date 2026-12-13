@@ -65,6 +65,7 @@ import com.openclaw.assistant.ui.voice.VoiceModeCard
 import com.openclaw.assistant.ui.voice.VoicePhase
 import com.openclaw.assistant.ui.voice.VoiceSessionGuard
 import com.openclaw.assistant.ui.voice.LocalFastPathOutcome
+import com.openclaw.assistant.ui.voice.LocalVoiceAvailability
 import com.openclaw.assistant.ui.voice.LocalVoiceIntentDispatcher
 
 /**
@@ -698,10 +699,12 @@ class OpenClawSession(
         return LocalVoiceIntentDispatcher(
             availableCapabilities = {
                 runCatching {
-                    registry.visible(context, config.allowedCapabilityGroups.value)
-                        .map { capability -> capability.name }
-                        .toSet()
-                }.getOrDefault(emptySet())
+                    LocalVoiceAvailability.resolve(
+                        registry.visible(context, config.allowedCapabilityGroups.value)
+                            .map { capability -> capability.name }
+                            .toSet(),
+                    )
+                }.getOrDefault(LocalVoiceAvailability.ALWAYS_LOCAL)
             },
             executeCapability = { name, arguments ->
                 withContext(Dispatchers.IO) {

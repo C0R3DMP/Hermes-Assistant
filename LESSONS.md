@@ -15,8 +15,16 @@
 - [L-009] أعلم `Hermes Agent` في الوضع الصوتي بقدرات `Mobile Bridge` المفعّلة وبوابات الموافقة عبر `BridgeContextSummary`، ولا تسمح لاختبار الصوت المحلي (`Offline Voice Test`) بإجراء أي اتصال شبكة.
 - [L-010] نفّذ أوامر الجهاز الصوتية محلياً عبر `LocalVoiceIntentRouter` + `BridgeRegistry` قبل أي طلب LLM، واقبل فقط مطابقة كاملة للجملة مع قدرة موجودة فعلاً، وأعد أي سؤال شرح أو فشل تنفيذ إلى مسار LLM.
 - [L-011] أظهر للرد المحلي حالة مستقلة (`VoiceUiStatus.LOCAL`) وشارة على الفقاعة، واستخرج كل منطق الحالة إلى Kotlin نقي مختبَر، واعرض شرائح سريعة فقط لقدرات موجودة فعلاً في `BridgeRegistry`.
+- [L-012] لا تربط قدرات القراءة الآمنة (`audio.volume.get`, `brightness.get`) بمجموعات `MobileBridgeConfig`: مرّر كل نتيجة كلام عبر `sendVoiceUtterance` → `LocalVoiceIntentDispatcher`، وأضف `LocalVoiceAvailability` حتى لا تصل الأوامر المحلية إلى LLM عند إيقاف مجموعات الـ Bridge، ووحّد أشكال النطق الشائعة (`كام`, `مستوي`) في `LocalVoiceIntentRouter`.
 
 ## Log
+
+### L-012 | 2026-12-13 | voice | verified | الاستخدام: 1 | آخر استخدام: 2026-12-13
+**الخطأ:** عبارة «كم مستوى الصوت» في Voice Mode وصلت إلى LLM (`skynode`) بدل التنفيذ المحلي.
+**السبب الجذري:** `LocalVoiceIntentRouter.route` يرفض كل الجمل عندما تكون `availableCapabilities` فارغة أو لا تحتوي القدرة، وهذه المجموعة تأتي من `MobileBridgeConfig.allowedCapabilityGroups` (إعداد خاص بـ Bridge للوكلاء الخارجيين). إيقاف مجموعة `device` أو فشل تحميل `EncryptedSharedPreferences` يجعل مجموعة القدرات فارغة، فيهبط الأمر إلى LLM بصمت. كما كان المسار معلّقاً على علم `lastInputWasVoice` وحده، وكانت أشكال النطق (`كام`, `مستوي`) لا تطابق.
+**القاعدة:** `LocalVoiceAvailability.resolve(bridgeVisible)` تضيف قراءات آمنة بلا صلاحيات، واستدعها في `ChatViewModel` و`OpenClawSession`. مرّر نتائج الكلام عبر `sendVoiceUtterance`. طبّع أشكال النطق العربية في `normalize` دون مطابقة داخل كلمة.
+**متى تنطبق:** أي تعديل على `LocalVoiceIntentRouter.kt` أو `LocalVoiceIntentDispatcher.kt` أو ربط Voice Mode بـ ChatViewModel.
+**التحقق:** اختبارات JVM محلية 36/36 (بما فيها «كم مستوى الصوت» مع مجموعات Bridge فارغة) + CI.
 
 ### L-011 | 2026-12-13 | ui | verified | الاستخدام: 1 | آخر استخدام: 2026-12-13
 **الخطأ:** لم يكن المستخدم يعرف إن كان الرد صادراً عن الجهاز أم عن الخادم، ولا توجد حالة بصرية لتنفيذ محلي، وكانت أزرار اللغة وLoop أصغر من هدف لمس مريح.

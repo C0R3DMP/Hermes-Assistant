@@ -14,17 +14,25 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val OpenClawColorScheme = darkColorScheme(
-    primary = OpenClawOrange,
-    secondary = OpenClawPopYellow,
-    tertiary = OpenClawOrange,
-    background = OpenClawDarkGrey,
-    surface = OpenClawSurfaceGrey,
-    onPrimary = Color.White,
-    onSecondary = Color.White,
+    primary = ObsidianAccent,
+    onPrimary = Color(0xFF04121B),
+    primaryContainer = ObsidianAccentDeep,
+    onPrimaryContainer = Color.White,
+    secondary = ObsidianEmerald,
+    onSecondary = Color(0xFF04140E),
+    tertiary = ObsidianAccentDeep,
     onTertiary = Color.White,
-    onBackground = OpenClawTextPrimary,
-    onSurface = OpenClawTextPrimary,
-    error = OpenClawError
+    background = ObsidianBackground,
+    onBackground = ObsidianTextPrimary,
+    surface = ObsidianSurface,
+    onSurface = ObsidianTextPrimary,
+    surfaceVariant = ObsidianSurfaceElevated,
+    onSurfaceVariant = ObsidianTextSecondary,
+    surfaceContainerHighest = ObsidianSurfaceElevated,
+    outline = ObsidianBorder,
+    outlineVariant = ObsidianBorder,
+    error = ObsidianError,
+    onError = Color(0xFF2B0B0B)
 )
 
 // Manrope TTF not bundled — use system sans-serif to avoid FontNotFoundException

@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -412,11 +415,17 @@ fun VoiceModeCard(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     isLocalFastPathRunning: Boolean = false,
+    /**
+     * True on a full-screen host: the transcript then takes the free height.
+     * False above the home screen, where the card wraps its content.
+     */
+    fillsAvailableHeight: Boolean = false,
 ) {
     val status = VoiceUiStatusResolver.resolve(phase, isLocalFastPathRunning)
     val accent = statusAccent(status)
     val transcript = rememberScrollState()
     val haptic = LocalHapticFeedback.current
+    val previewText = remember(assistantText) { SpokenTextPreview.strip(assistantText) }
 
     LaunchedEffect(phase) {
         if (phase == VoicePhase.LISTENING) {
@@ -451,30 +460,36 @@ fun VoiceModeCard(
                         ),
                     ),
                 )
+                // A weighted child needs a bounded parent height.
+                .then(if (fillsAvailableHeight) Modifier.fillMaxHeight() else Modifier)
                 .padding(horizontal = 18.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top Control Bar: [Auto | AR | TR | EN] + [Loop]
+            // Top Control Bar: [Auto | AR | TR | EN] + [Loop].
+            // Fixed LTR: the language order is not a sentence, so RTL must not
+            // mirror "Auto | AR | TR | EN" or push the loop pill to the left.
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                VoiceLanguageBar(
-                    selectedTag = languageTag,
-                    onSelect = onLanguageSelected,
-                )
-                LoopTogglePill(
-                    enabled = continuousVoiceLoop,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleContinuousLoop()
-                    },
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        VoiceLanguageBar(
+                            selectedTag = languageTag,
+                            onSelect = onLanguageSelected,
+                        )
+                        LoopTogglePill(
+                            enabled = continuousVoiceLoop,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleContinuousLoop()
+                            },
+                        )
+                    }
                 }
             }
 
@@ -487,21 +502,30 @@ fun VoiceModeCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text(
-                text = statusLabel(status),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = accent,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.semantics { contentDescription = status.name },
-            )
+            // LTR keeps "Speaking..." with its dots on the right side.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    text = statusLabel(status),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { contentDescription = status.name },
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Live Transcript Glass Card
+            // Live Transcript Glass Card. On a full-screen host it takes the
+            // free height, so a long reply scrolls instead of being cut.
             val liveText = partialText.ifBlank { userText }
+            val transcriptSizing = if (fillsAvailableHeight) {
+                Modifier.weight(1f)
+            } else {
+                Modifier.heightIn(min = 96.dp, max = 240.dp)
+            }
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().then(transcriptSizing),
                 shape = RoundedCornerShape(20.dp),
                 color = VoiceSkin.GlassSurface.copy(alpha = 0.72f),
                 border = BorderStroke(1.dp, VoiceSkin.Border),
@@ -509,7 +533,6 @@ fun VoiceModeCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 96.dp, max = 240.dp)
                         .verticalScroll(transcript)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -530,14 +553,14 @@ fun VoiceModeCard(
                         }
                     }
 
-                    if (assistantText.isNotBlank()) {
+                    if (previewText.isNotBlank()) {
                         if (liveText.isNotBlank()) {
                             Spacer(modifier = Modifier.height(10.dp))
                         }
-                        val assistantDir = directionForText(assistantText)
+                        val assistantDir = directionForText(previewText)
                         CompositionLocalProvider(LocalLayoutDirection provides assistantDir) {
                             Text(
-                                text = assistantText,
+                                text = previewText,
                                 fontSize = 15.sp,
                                 lineHeight = 23.sp,
                                 color = VoiceSkin.AssistantText,
@@ -547,7 +570,7 @@ fun VoiceModeCard(
                         }
                     }
 
-                    if (liveText.isBlank() && assistantText.isBlank()) {
+                    if (liveText.isBlank() && previewText.isBlank()) {
                         Text(
                             text = statusHint(status),
                             style = MaterialTheme.typography.bodyMedium,
@@ -594,9 +617,16 @@ fun VoiceModeCard(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Bottom Action Dock: [Close (X)]  [Primary Mic / Stop]  [Mute / Stop Speaking]
+            // Bottom Action Dock: [Close (X)]  [Primary Mic / Stop]  [Mute / Stop Speaking].
+            // The navigation-bar inset keeps the round button off the system bar,
+            // and the IME inset keeps it visible when the keyboard is open. The
+            // row stays LTR so the three buttons keep their order in Arabic.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding(),
                 horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -668,6 +698,7 @@ fun VoiceModeCard(
                         }
                     },
                 )
+            }
             }
         }
     }

@@ -31,6 +31,17 @@
 - **حراسة:** لا تغيير في `VoiceSessionGuard` أو `ContinuousVoicePolicy` أو `alreadyPersisted`، ولا طباعة نصوص كلام في Logcat.
 - **الحالة:** CI ناجح على `94ef7ca` (run 49089805830): `Run unit tests` + `Build debug APK` + `Upload the APK`. لا تجربة جهاز بعد.
 
+### Milestone 3.1 — إصلاح Voice Mode + Chat + توحيد Home — منفَّذ (بانتظار جهاز)
+- **التحقيق:** مسار الكلام مربوط بالـ dispatcher في الموضعين (`ChatViewModel.sendMessage` و`OpenClawSession.sendToOpenClaw`)، لكن `LocalVoiceIntentRouter.route` يعيد `null` عندما تكون `availableCapabilities` فارغة أو بلا القدرة، وهذه المجموعة تُفلتر بـ `MobileBridgeConfig.allowedCapabilityGroups` (إعداد Bridge للوكلاء الخارجيين). إيقاف مجموعة `device` أو فشل تحميل `EncryptedSharedPreferences` يفرغ المجموعة فيهبط «كم مستوى الصوت» إلى LLM بصمت.
+- **الإصلاح الجذري:**
+  - `ui/voice/LocalVoiceAvailability.kt` — يضيف قراءات آمنة بلا صلاحيات (`audio.volume.get`, `brightness.get`) فوق قدرات Bridge، ويُستدعى في `ChatViewModel` و`OpenClawSession`.
+  - `ChatViewModel.sendVoiceUtterance` — كل نتيجة كلام نهائية تمر من الـ dispatcher قبل الشبكة، ولا تعتمد على علم قابل لإعادة الضبط.
+  - `LocalVoiceIntentRouter` — تطبيع المسافات الصوتية: إزالة التشكيل والتطويل، وتحويل `كام` → `كم` و`مستوي` → `مستوى` دون مطابقة داخل كلمة.
+  - `ui/voice/SpokenTextPreview.kt` — تنظيف Markdown قبل عرض الرد في بطاقة Voice Mode.
+- **الواجهة:** `navigationBarsPadding` + `imePadding` على شريط أزرار Voice Mode، بطاقة نص بـ `weight(1f)` على الشاشة الكاملة، `Ltr` ثابت لشريط اللغات والحالات والأزرار، شريط إدخال بسطر واحد للـ placeholder وزر ميكروفون 48dp، عنوان محادثة 17sp بسطر واحد، شرائح 34dp، ولوحة Obsidian في `Theme.kt`/`Color.kt` + `MainActivity` + `PrimaryBackendCard` (بدل `#FF5722`).
+- **الحراسة:** لا تغيير في `VoiceSessionGuard` / `ContinuousVoicePolicy` / `alreadyPersisted`، ولا طباعة نصوص كلام.
+- **بوابة الأدلة:** 36 اختبار JVM محلي (بما فيها اختبار يثبت أن «كم مستوى الصوت» لا يلمس الشبكة مع مجموعات Bridge فارغة) + `android-ci.yml` على `main`.
+
 ## قواعد العمل في هذه الجلسة
 1. اقرأ `LESSONS.md` قبل أي تعديل.
 2. Investigate before edit: لا تفترض وجود قدرة في الـ Bridge.

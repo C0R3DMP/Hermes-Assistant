@@ -484,10 +484,13 @@ fun ChatScreen(
                         Column {
                             Text(
                                 sessionTitle,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                fontSize = 17.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                                 color = Color(0xFFF8FAFC),
                                 maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(end = 8.dp)
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1417,8 +1420,8 @@ fun QuickActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 14.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         chips.forEach { chip ->
@@ -1428,23 +1431,27 @@ fun QuickActionRow(
                     onQuickAction(chip.utterance)
                 },
                 shape = RoundedCornerShape(50),
-                color = Color(0xFF161C2B),
-                border = BorderStroke(1.dp, Color(0xFF263248)),
+                color = Color(0xFF141A26),
+                border = BorderStroke(1.dp, Color(0xFF1F2937)),
                 modifier = Modifier.semantics {
                     role = Role.Button
                     contentDescription = chip.label
                 }
             ) {
+                // 34dp keeps the row slim; Material still gives it a 48dp
+                // touch target, so it stays easy to tap.
                 Box(
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .padding(horizontal = 16.dp),
+                        .heightIn(min = 34.dp)
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = chip.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFFCBD5E1)
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        color = Color(0xFF94A3B8),
+                        maxLines = 1
                     )
                 }
             }
@@ -1467,17 +1474,18 @@ fun ChatInputArea(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xFF0B0E14))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
             onClick = onAttachClick,
-            modifier = Modifier.padding(end = 4.dp).size(40.dp)
+            modifier = Modifier.size(40.dp)
         ) {
             Icon(
                 imageVector = androidx.compose.material.icons.Icons.Default.AttachFile,
                 contentDescription = stringResource(R.string.attach_file),
-                tint = Color(0xFF94A3B8)
+                tint = Color(0xFF94A3B8),
+                modifier = Modifier.size(20.dp)
             )
         }
 
@@ -1486,8 +1494,17 @@ fun ChatInputArea(
             onValueChange = onValueChange,
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 8.dp),
-            placeholder = { Text(stringResource(R.string.ask_hint), color = Color(0xFF94A3B8)) },
+                .padding(horizontal = 6.dp),
+            // One line, ellipsized: a long hint must not grow the input row.
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.ask_hint),
+                    color = Color(0xFF94A3B8),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            },
             maxLines = 4,
             shape = RoundedCornerShape(26.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -1526,7 +1543,8 @@ fun ChatInputArea(
                 if (!canSend) onMicClick() else onSend()
             },
             containerColor = fabColor,
-            shape = CircleShape
+            shape = CircleShape,
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 imageVector = if (!canSend) {

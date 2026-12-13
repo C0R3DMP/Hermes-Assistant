@@ -1,5 +1,6 @@
 package com.openclaw.assistant.ui.backend
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +67,11 @@ fun PrimaryBackendCard(
         }
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF131824)),
+        border = BorderStroke(1.dp, Color(0xFF1F2937)),
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 text = stringResource(R.string.av_home_connections_title),
@@ -114,6 +120,10 @@ fun PrimaryBackendCard(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF2563EB),
+                        contentColor = Color.White,
+                    ),
                 ) {
                     Text(stringResource(R.string.av_home_test_connection))
                 }
@@ -132,13 +142,14 @@ private fun BackendProductTile(
     modifier: Modifier = Modifier,
 ) {
     val statusColor = when {
-        connected -> Color(0xFF34C759)
-        testing -> Color(0xFFFFA000)
-        else -> Color(0xFFE53935)
+        connected -> Color(0xFF10B981)
+        testing -> Color(0xFFF59E0B)
+        else -> Color(0xFFF87171)
     }
     Card(
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF161C2B)),
+        border = BorderStroke(1.dp, Color(0xFF1F2937)),
     ) {
         Column(
             modifier = Modifier.padding(12.dp).fillMaxWidth(),

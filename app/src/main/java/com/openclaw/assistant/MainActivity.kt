@@ -507,14 +507,22 @@ fun MainNavHost(
     }
 
     Scaffold(
+        containerColor = Color(0xFF0B0E14),
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = Color(0xFF0F131C)) {
                 availableTabs.forEach { tab ->
                     NavigationBarItem(
                         selected  = selectedTab == tab,
                         onClick   = { selectedTab = tab },
                         icon      = { Icon(tab.icon, contentDescription = null) },
-                        label     = { Text(stringResource(tab.labelResId)) }
+                        label     = { Text(stringResource(tab.labelResId)) },
+                        colors    = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFF38BDF8),
+                            selectedTextColor = Color(0xFF38BDF8),
+                            indicatorColor = Color(0xFF16283A),
+                            unselectedIconColor = Color(0xFF64748B),
+                            unselectedTextColor = Color(0xFF64748B),
+                        ),
                     )
                 }
             }
@@ -700,9 +708,23 @@ fun MainScreen(
     }
 
     Scaffold(
+        containerColor = Color(0xFF0B0E14),
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
+                title = {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color(0xFF0F131C),
+                    titleContentColor = Color(0xFFF8FAFC),
+                    actionIconContentColor = Color(0xFF94A3B8),
+                ),
                 actions = {
                     val context = LocalContext.current
                     IconButton(onClick = {
@@ -724,7 +746,19 @@ fun MainScreen(
                 }
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = {
+            // Dark snackbar: the update banner must not flash a light strip on
+            // the Obsidian canvas. It only appears when a newer build exists.
+            SnackbarHost(snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = Color(0xFF131824),
+                    contentColor = Color(0xFFF8FAFC),
+                    actionColor = Color(0xFF38BDF8),
+                    shape = RoundedCornerShape(12.dp),
+                )
+            }
+        }
     ) { paddingValues ->
         Column(
             modifier = Modifier

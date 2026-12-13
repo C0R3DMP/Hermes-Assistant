@@ -107,6 +107,27 @@ class LocalVoiceIntentRouterTest {
     }
 
     @Test
+    fun speechVariantsOfArabicCommandsStillMatch() {
+        assertCases(
+            listOf(
+                // "كام" and "مستوي" are common speech-recognizer spellings.
+                Case("كام مستوى الصوت", "audio.volume.get", LocalVoiceLanguage.ARABIC),
+                Case("كم مستوي الصوت", "audio.volume.get", LocalVoiceLanguage.ARABIC),
+                Case("مستوي الصوت", "audio.volume.get", LocalVoiceLanguage.ARABIC),
+                Case("كم مستوى الصوت ؟", "audio.volume.get", LocalVoiceLanguage.ARABIC),
+                Case("كَم مستوى الصوت", "audio.volume.get", LocalVoiceLanguage.ARABIC),
+            )
+        )
+    }
+
+    @Test
+    fun aliasNeverMatchesInsideALongerWord() {
+        // "كاميرا" contains "كام", but it is not the question word.
+        assertNull(LocalVoiceIntentRouter.route("الكاميرا", allCapabilities))
+        assertNull(LocalVoiceIntentRouter.route("افتح الكاميرا", allCapabilities))
+    }
+
+    @Test
     fun generalQuestionsAreLeftToTheLlm() {
         val questions = listOf(
             "كيف أحافظ على البطارية؟",
