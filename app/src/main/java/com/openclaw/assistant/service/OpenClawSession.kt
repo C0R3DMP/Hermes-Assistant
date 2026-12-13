@@ -64,6 +64,8 @@ import com.openclaw.assistant.ui.voice.ContinuousVoicePolicy
 import com.openclaw.assistant.ui.voice.VoiceModeCard
 import com.openclaw.assistant.ui.voice.VoicePhase
 import com.openclaw.assistant.ui.voice.VoiceSessionGuard
+import com.openclaw.assistant.ui.voice.LocalFastPathOutcome
+import com.openclaw.assistant.ui.voice.LocalVoiceIntentDispatcher
 
 /**
  * Voice Interaction Session
@@ -566,7 +568,8 @@ class OpenClawSession(
                                 }
                             }
                             is SpeechResult.Result -> {
-                                Log.d(TAG, "SpeechResult.Result received: text='${result.text}'")
+                                // Never log the spoken text itself.
+                                Log.d(TAG, "SpeechResult.Result received")
                                 hasActuallySpoken = true
                                 userQuery.value = result.text
                                 sendToOpenClaw(result.text)
@@ -664,15 +667,69 @@ class OpenClawSession(
         // The microphone is closed now, so do not keep exclusive audio focus
         // while the model is thinking.
         abandonAudioFocus()
-        startThinkingSound()
         displayText.value = ""
+
+        scope.launch {
+            // A short on-device command answers here, before any network call.
+            if (runLocalVoiceFastPath(message)) return@launch
+            sendToVoiceBackend(message, requestToken)
+        }
+    }
+
+    /**
+     * Runs one spoken turn through the on-device command fast path. A matched
+     * command is saved, shown and spoken like a normal reply; the continuous
+     * voice loop and the session guard still decide what happens next.
+     *
+     * @return true when the bridge ran the command, so the caller skips the LLM.
+     */
+    private suspend fun runLocalVoiceFastPath(message: String): Boolean {
+        val outcome = buildLocalVoiceFastPath().handle(message)
+        if (BuildConfig.DEBUG) {
+            // Never log the spoken text itself.
+            Log.d(TAG, "Voice fast path outcome=$outcome")
+        }
+        return outcome == LocalFastPathOutcome.HANDLED
+    }
+
+    private fun buildLocalVoiceFastPath(): LocalVoiceIntentDispatcher {
+        val registry = com.openclaw.assistant.bridge.BridgeRegistry()
+        val config = com.openclaw.assistant.bridge.MobileBridgeConfig.getInstance(context)
+        return LocalVoiceIntentDispatcher(
+            availableCapabilities = {
+                runCatching {
+                    registry.visible(context, config.allowedCapabilityGroups.value)
+                        .map { capability -> capability.name }
+                        .toSet()
+                }.getOrDefault(emptySet())
+            },
+            executeCapability = { name, arguments ->
+                withContext(Dispatchers.IO) {
+                    registry.byName(name)?.execute(context, arguments)
+                }
+            },
+            persistTurn = { turn, isUser ->
+                currentSessionId?.let { sessionId -> chatRepository.addMessage(sessionId, turn, isUser) }
+            },
+            deliverReply = { reply ->
+                displayText.value = reply
+                // The dispatcher already saved both turns.
+                handleResponseReceived(reply, alreadyPersisted = true)
+            },
+            // This caller sends the utterance to the LLM when nothing matched.
+            fallbackToLlm = {},
+        )
+    }
+
+    private suspend fun sendToVoiceBackend(message: String, requestToken: VoiceSessionGuard.Token) {
+        startThinkingSound()
 
         // 相槌フレーズの再生（LLMへのリクエストと並行して実行）
         if (settings.fillerPhrasesEnabled) {
             scheduleInitialFillerPhrase()
         }
 
-        scope.launch {
+        run {
             val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
             val openClawTarget = isOpenClawVoiceTarget()
             val voiceBackendId = resolveVoiceSessionBackendId()
@@ -684,7 +741,7 @@ class OpenClawSession(
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.av_settings_no_hermes)
                 }
-                return@launch
+                return@run
             }
 
             // Save user message to local DB for non-Gateway (Hermes / HTTP) mode before network call
@@ -716,14 +773,14 @@ class OpenClawSession(
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = e.message ?: context.getString(R.string.error_network)
                 }
-                return@launch
+                return@run
             }
             if (!voiceSession.canSpeak(requestToken)) {
                 cancelInitialFillerPhrase()
                 cancelWaitPhraseTimer()
                 stopThinkingSound()
                 voiceSession.endRequest()
-                return@launch
+                return@run
             }
             if (primaryReply != null) {
                 val text = primaryReply.text
@@ -736,7 +793,7 @@ class OpenClawSession(
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.error_no_response)
                 }
-                return@launch
+                return@run
             }
 
             if (openClawTarget) {
@@ -990,7 +1047,7 @@ class OpenClawSession(
         )
     }
 
-    private suspend fun handleResponseReceived(responseText: String) {
+    private suspend fun handleResponseReceived(responseText: String, alreadyPersisted: Boolean = false) {
         voiceSession.endRequest()
         val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
         if (!voiceSession.canSpeak(sessionToken)) {
@@ -1005,7 +1062,7 @@ class OpenClawSession(
         stopAuxiliarySpeech()
 
         // Save AI response to local DB only for HTTP mode
-        if (!isOpenClawVoiceTarget()) {
+        if (!alreadyPersisted && !isOpenClawVoiceTarget()) {
             currentSessionId?.let { sessionId ->
                 chatRepository.addMessage(sessionId, responseText, isUser = false)
             }
