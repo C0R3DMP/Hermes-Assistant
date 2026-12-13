@@ -485,6 +485,11 @@
     <string name="voice_mute">Mute microphone</string>
     <string name="voice_unmute">Unmute microphone</string>
     <string name="voice_stop_speaking">Stop speaking</string>
+    <string name="state_local_executing">On this device</string>
+    <string name="voice_hint_local">Running on this device. No network needed.</string>
+    <string name="chat_connection_online">Online</string>
+    <string name="chat_connection_local">Local mode</string>
+    <string name="chat_local_badge">Local</string>
 
     <!-- Filler Phrases & Barge-in -->
     <string name="filler_phrases">Filler Phrases</string>

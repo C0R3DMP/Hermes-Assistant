@@ -97,6 +97,12 @@ data class ChatUiState(
     val continuousVoiceLoop: Boolean = true,
     /** True when the user muted the microphone inside Voice Mode. */
     val isVoiceMicMuted: Boolean = false,
+    /** True while a matched on-device command runs, before any LLM call. */
+    val isLocalFastPathRunning: Boolean = false,
+    /** Recent replies the device produced itself, newest last. */
+    val recentLocalReplies: List<String> = emptyList(),
+    /** Capabilities the Mobile Bridge offers now, for the quick-action chips. */
+    val availableBridgeCapabilities: Set<String> = emptySet(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -190,6 +196,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 isNodeChatMode = shouldUseNodeChatForCurrentTarget(),
                 voiceLanguage = settings.speechLanguage,
                 continuousVoiceLoop = settings.continuousVoiceLoop,
+                availableBridgeCapabilities = readAvailableCapabilities(app),
             )
         }
         viewModelScope.launch {
@@ -561,10 +568,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val app = getApplication<Application>()
             val dispatcher = buildLocalVoiceFastPath(app)
             viewModelScope.launch {
-                val outcome = dispatcher.handle(text)
-                if (com.openclaw.assistant.BuildConfig.DEBUG) {
-                    // Never log the spoken text itself.
-                    Log.d(TAG, "Voice fast path outcome=$outcome")
+                _uiState.update { it.copy(isLocalFastPathRunning = true) }
+                try {
+                    val outcome = dispatcher.handle(text)
+                    if (com.openclaw.assistant.BuildConfig.DEBUG) {
+                        // Never log the spoken text itself.
+                        Log.d(TAG, "Voice fast path outcome=$outcome")
+                    }
+                } finally {
+                    _uiState.update { it.copy(isLocalFastPathRunning = false) }
                 }
             }
             return
@@ -572,6 +584,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         sendToBackend(text)
     }
+
+    /**
+     * Runs a quick-action chip from the chat screen.
+     *
+     * The chip text is a full command that [LocalVoiceIntentRouter] matches, so
+     * the device answers it. A miss still goes to the LLM through the dispatcher.
+     */
+    fun sendQuickAction(utterance: String) {
+        if (utterance.isBlank()) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLocalFastPathRunning = true, error = null) }
+            try {
+                buildLocalVoiceFastPath(app).handle(utterance)
+            } finally {
+                _uiState.update { it.copy(isLocalFastPathRunning = false) }
+            }
+        }
+    }
+
+    /** Capability names the Mobile Bridge can run now. */
+    private fun readAvailableCapabilities(app: Application): Set<String> = runCatching {
+        com.openclaw.assistant.bridge.BridgeRegistry()
+            .visible(app, com.openclaw.assistant.bridge.MobileBridgeConfig.getInstance(app).allowedCapabilityGroups.value)
+            .map { capability -> capability.name }
+            .toSet()
+    }.getOrDefault(emptySet())
 
     /**
      * Runs the local fast path for one utterance. The reply is delivered through
@@ -588,14 +627,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         .map { capability -> capability.name }
                         .toSet()
                 }.getOrDefault(emptySet())
-            },
+            },  // chip row and dispatcher share the same gate
             executeCapability = { name, arguments ->
                 withContext(Dispatchers.IO) {
                     registry.byName(name)?.execute(app, arguments)
                 }
             },
             persistTurn = { turn, isUser -> chatRepository.addMessage(currentChatSessionId(), turn, isUser) },
-            deliverReply = { reply -> afterResponseReceived(reply) },
+            deliverReply = { reply ->
+                _uiState.update { state ->
+                    state.copy(
+                        recentLocalReplies = MessageOriginResolver.recordLocalReply(
+                            state.recentLocalReplies,
+                            reply,
+                        ),
+                    )
+                }
+                afterResponseReceived(reply)
+            },
             fallbackToLlm = { utterance -> sendToBackend(utterance) },
         )
     }

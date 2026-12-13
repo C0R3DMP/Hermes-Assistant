@@ -14,8 +14,16 @@
 - [L-008] احصر معماريات NDK في debug على `arm64-v8a` و`armeabi-v7a` افتراضياً (مع `-PBUILD_ALL_ABIS=true` عند الحاجة للمحاكيات) وفعّل `isShrinkResources = true` مع قواعد Kotlinx Serialization في `release`.
 - [L-009] أعلم `Hermes Agent` في الوضع الصوتي بقدرات `Mobile Bridge` المفعّلة وبوابات الموافقة عبر `BridgeContextSummary`، ولا تسمح لاختبار الصوت المحلي (`Offline Voice Test`) بإجراء أي اتصال شبكة.
 - [L-010] نفّذ أوامر الجهاز الصوتية محلياً عبر `LocalVoiceIntentRouter` + `BridgeRegistry` قبل أي طلب LLM، واقبل فقط مطابقة كاملة للجملة مع قدرة موجودة فعلاً، وأعد أي سؤال شرح أو فشل تنفيذ إلى مسار LLM.
+- [L-011] أظهر للرد المحلي حالة مستقلة (`VoiceUiStatus.LOCAL`) وشارة على الفقاعة، واستخرج كل منطق الحالة إلى Kotlin نقي مختبَر، واعرض شرائح سريعة فقط لقدرات موجودة فعلاً في `BridgeRegistry`.
 
 ## Log
+
+### L-011 | 2026-12-13 | ui | unverified | الاستخدام: 0 | آخر استخدام: -
+**الخطأ:** لم يكن المستخدم يعرف إن كان الرد صادراً عن الجهاز أم عن الخادم، ولا توجد حالة بصرية لتنفيذ محلي، وكانت أزرار اللغة وLoop أصغر من هدف لمس مريح.
+**السبب الجذري:** `VoicePhase` يغطي IDLE/LISTENING/THINKING/SPEAKING/ERROR فقط، والشرائط السريعة غير موجودة، والمحادثة لم تكن تُميّز مصدر الرسالة.
+**القاعدة:** ضع منطق العرض الجديد في ملفات نقية قابلة للاختبار (`VoiceUiStatus`, `QuickActionCatalog`, `MessageOriginResolver`)، واربط الشرائح بقدرات `BridgeRegistry` فقط، وأبقِ أهداف اللمس ≥ 48dp و`WindowInsets` في Voice Mode.
+**متى تنطبق:** أي تعديل على `VoiceSurface.kt` أو `VoiceModeOverlay.kt` أو `ChatActivity.kt` أو إضافة حالة عرض جديدة.
+
 
 ### L-001 | 2026-12-12 | routing | verified | الاستخدام: 1 | آخر استخدام: 2026-12-12
 **الخطأ:** توجيه `VoiceModeOverlay` / `OpenClawSession` إلى `OpenClaw` بشكل افتراضي وظهور خطأ `"OpenClaw is not connected"` رغم ضبط `Hermes Agent` كـ Primary backend.

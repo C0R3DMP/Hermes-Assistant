@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -308,13 +309,6 @@ fun VoiceLanguageBar(
     }
 }
 
-/** Language base of a BCP-47 tag: "tr-TR" and "tr" both return "tr". */
-fun normalizeLanguageBase(tag: String?): String? {
-    val clean = tag?.trim()?.takeIf { it.isNotEmpty() && !it.equals("auto", ignoreCase = true) }
-        ?: return null
-    return clean.substringBefore('-').lowercase()
-}
-
 @Composable
 private fun SegmentedLanguageOption(
     label: String,
@@ -332,13 +326,21 @@ private fun SegmentedLanguageOption(
             contentDescription = label
         },
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) VoiceSkin.OnSurface else VoiceSkin.Secondary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
+        // A 48dp touch target keeps the small language pill thumb-friendly.
+        Box(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .widthIn(min = 48.dp)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) VoiceSkin.OnSurface else VoiceSkin.Secondary,
+            )
+        }
     }
 }
 
@@ -363,9 +365,11 @@ private fun LoopTogglePill(
         },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(
                 imageVector = Icons.Default.Repeat,
@@ -407,8 +411,10 @@ fun VoiceModeCard(
     onRetry: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    isLocalFastPathRunning: Boolean = false,
 ) {
-    val accent = phaseAccent(phase)
+    val status = VoiceUiStatusResolver.resolve(phase, isLocalFastPathRunning)
+    val accent = statusAccent(status)
     val transcript = rememberScrollState()
     val haptic = LocalHapticFeedback.current
 
@@ -482,11 +488,12 @@ fun VoiceModeCard(
             )
 
             Text(
-                text = phaseLabel(phase),
+                text = statusLabel(status),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = accent,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { contentDescription = status.name },
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -542,7 +549,7 @@ fun VoiceModeCard(
 
                     if (liveText.isBlank() && assistantText.isBlank()) {
                         Text(
-                            text = phaseHint(phase),
+                            text = statusHint(status),
                             style = MaterialTheme.typography.bodyMedium,
                             color = VoiceSkin.Secondary,
                             textAlign = TextAlign.Center,
@@ -723,6 +730,38 @@ private fun DockButton(
             )
         }
     }
+}
+
+/** Accent color for a visible status; a local command uses the emerald accent. */
+fun statusAccent(status: VoiceUiStatus): Color = when (status) {
+    VoiceUiStatus.LOCAL -> VoiceSkin.LoopEmerald
+    VoiceUiStatus.IDLE -> VoiceSkin.Idle
+    VoiceUiStatus.LISTENING -> VoiceSkin.Listening
+    VoiceUiStatus.THINKING -> VoiceSkin.Thinking
+    VoiceUiStatus.SPEAKING -> VoiceSkin.Speaking
+    VoiceUiStatus.ERROR -> VoiceSkin.Error
+}
+
+/** Short state name on the card. */
+@Composable
+fun statusLabel(status: VoiceUiStatus): String = when (status) {
+    VoiceUiStatus.LOCAL -> stringResource(R.string.state_local_executing)
+    VoiceUiStatus.IDLE -> stringResource(R.string.state_ready)
+    VoiceUiStatus.LISTENING -> stringResource(R.string.state_listening)
+    VoiceUiStatus.THINKING -> stringResource(R.string.state_thinking)
+    VoiceUiStatus.SPEAKING -> stringResource(R.string.state_speaking)
+    VoiceUiStatus.ERROR -> stringResource(R.string.state_error)
+}
+
+/** One line that tells the user what happens now. */
+@Composable
+fun statusHint(status: VoiceUiStatus): String = when (status) {
+    VoiceUiStatus.LOCAL -> stringResource(R.string.voice_hint_local)
+    VoiceUiStatus.IDLE -> stringResource(R.string.voice_hint_idle)
+    VoiceUiStatus.LISTENING -> stringResource(R.string.voice_hint_listening)
+    VoiceUiStatus.THINKING -> stringResource(R.string.voice_hint_thinking)
+    VoiceUiStatus.SPEAKING -> stringResource(R.string.voice_hint_speaking)
+    VoiceUiStatus.ERROR -> stringResource(R.string.voice_hint_error)
 }
 
 /** Short state name on the card. */

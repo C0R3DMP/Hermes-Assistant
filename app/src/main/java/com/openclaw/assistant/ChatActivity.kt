@@ -76,8 +76,12 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import com.openclaw.assistant.ui.components.PairingRequiredCard
+import com.openclaw.assistant.ui.chat.ChatConnectionBadge
+import com.openclaw.assistant.ui.chat.ChatConnectionState
 import com.openclaw.assistant.ui.chat.ChatUiState
 import com.openclaw.assistant.ui.chat.ChatViewModel
+import com.openclaw.assistant.ui.chat.MessageOrigin
+import com.openclaw.assistant.ui.chat.MessageOriginResolver
 import com.openclaw.assistant.ui.chat.PendingFileAttachment
 import com.openclaw.assistant.ui.chat.ChatMessage
 import com.openclaw.assistant.gateway.AgentInfo
@@ -97,8 +101,12 @@ import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.service.HotwordService
 import com.openclaw.assistant.ui.GatewayTrustDialog
 import com.openclaw.assistant.ui.backend.ChatBackendTarget
+import com.openclaw.assistant.ui.voice.QuickActionCatalog
+import com.openclaw.assistant.ui.voice.QuickActionChip
 import com.openclaw.assistant.ui.voice.VoiceModeOverlay
 import com.openclaw.assistant.ui.voice.VoicePhase
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 
 private const val TAG = "ChatActivity"
 
@@ -175,6 +183,7 @@ class ChatActivity : ComponentActivity() {
                     currentSessionId = currentSessionId,
                     initialSessionTitle = initialSessionTitle,
                     onSendMessage = { viewModel.sendMessage(it) },
+                    onQuickAction = { viewModel.sendQuickAction(it) },
                     onStartListening = {
                         Log.e(TAG, "onStartListening called, permission=${checkPermission()}")
                         when {
@@ -336,6 +345,7 @@ fun ChatScreen(
     currentSessionId: String?,
     initialSessionTitle: String? = null,
     onSendMessage: (String) -> Unit,
+    onQuickAction: (String) -> Unit = onSendMessage,
     onStartListening: () -> Unit,
     onStopListening: () -> Unit,
     onStopSpeaking: () -> Unit,
@@ -463,6 +473,12 @@ fun ChatScreen(
                         val activeAgentLabel = activeBackend?.displayName?.takeIf { it.isNotBlank() }
                             ?: uiState.displayName.takeIf { it.isNotBlank() }
                             ?: "Hermes Agent"
+                        val connection = ChatConnectionBadge.resolve(activeBackend != null)
+                        val connectionColor = if (connection == ChatConnectionState.CONNECTED) {
+                            Color(0xFF10B981)
+                        } else {
+                            Color(0xFFF59E0B)
+                        }
                         Column {
                             Text(
                                 sessionTitle,
@@ -478,7 +494,7 @@ fun ChatScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(7.dp)
-                                        .background(Color(0xFF10B981), CircleShape)
+                                        .background(connectionColor, CircleShape)
                                 )
                                 Text(
                                     text = activeAgentLabel,
@@ -486,6 +502,21 @@ fun ChatScreen(
                                     color = Color(0xFF94A3B8),
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF475569)
+                                )
+                                Text(
+                                    text = if (connection == ChatConnectionState.CONNECTED) {
+                                        stringResource(R.string.chat_connection_online)
+                                    } else {
+                                        stringResource(R.string.chat_connection_local)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = connectionColor,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -561,6 +592,23 @@ fun ChatScreen(
                         )
                     }
 
+                    val quickActions = remember(inputText, uiState.voiceLanguage, uiState.availableBridgeCapabilities) {
+                        if (inputText.isNotBlank()) {
+                            emptyList()
+                        } else {
+                            QuickActionCatalog.chips(
+                                languageTag = uiState.voiceLanguage,
+                                availableCapabilities = uiState.availableBridgeCapabilities,
+                            )
+                        }
+                    }
+                    if (quickActions.isNotEmpty()) {
+                        QuickActionRow(
+                            chips = quickActions,
+                            onQuickAction = onQuickAction,
+                        )
+                    }
+
                     ChatInputArea(
                         value = inputText,
                         onValueChange = { inputText = it },
@@ -633,7 +681,14 @@ fun ChatScreen(
                         items(groupedItems) { item ->
                             when (item) {
                                 is ChatListItem.DateSeparator -> DateHeader(item.dateText)
-                                is ChatListItem.MessageItem -> MessageBubble(message = item.message)
+                                is ChatListItem.MessageItem -> MessageBubble(
+                                    message = item.message,
+                                    origin = MessageOriginResolver.resolve(
+                                        isUser = item.message.isUser,
+                                        text = item.message.text,
+                                        localReplies = uiState.recentLocalReplies,
+                                    ),
+                                )
                             }
                         }
                     }
@@ -693,6 +748,7 @@ fun ChatScreen(
             },
             onStopSpeaking = onStopSpeaking,
             onRetry = onStartListening,
+            isLocalFastPathRunning = uiState.isLocalFastPathRunning,
             onClose = {
                 // The ViewModel closes the session: it cancels the voice
                 // request, stops speech, cues and the microphone.
@@ -735,7 +791,10 @@ fun DateHeader(dateText: String) {
 }
 
 @Composable
-fun MessageBubble(message: ChatMessage) {
+fun MessageBubble(
+    message: ChatMessage,
+    origin: MessageOrigin = if (message.isUser) MessageOrigin.USER else MessageOrigin.LLM,
+) {
     val isUser = message.isUser
     val alignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     val contentColor = if (isUser) Color(0xFFF8FAFC) else Color(0xFFE2E8F0)
@@ -780,6 +839,21 @@ fun MessageBubble(message: ChatMessage) {
                         androidx.compose.ui.unit.LayoutDirection.Rtl
                     } else {
                         androidx.compose.ui.unit.LayoutDirection.Ltr
+                    }
+                    if (origin == MessageOrigin.LOCAL) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(text = "⚡", fontSize = 11.sp)
+                            Text(
+                                text = stringResource(R.string.chat_local_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF10B981),
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
                     }
                     CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides msgDir) {
                         if (isUser) {
@@ -1323,6 +1397,52 @@ fun AgentSelector(
                                 )
                             }
                         }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Horizontal row of on-device commands above the input bar. */
+@Composable
+fun QuickActionRow(
+    chips: List<QuickActionChip>,
+    onQuickAction: (String) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        chips.forEach { chip ->
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onQuickAction(chip.utterance)
+                },
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF161C2B),
+                border = BorderStroke(1.dp, Color(0xFF263248)),
+                modifier = Modifier.semantics {
+                    role = Role.Button
+                    contentDescription = chip.label
+                }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = chip.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFFCBD5E1)
                     )
                 }
             }

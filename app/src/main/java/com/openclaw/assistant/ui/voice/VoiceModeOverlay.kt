@@ -2,10 +2,13 @@ package com.openclaw.assistant.ui.voice
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,6 +41,7 @@ fun VoiceModeOverlay(
     onStopSpeaking: () -> Unit,
     onRetry: () -> Unit,
     onClose: () -> Unit,
+    isLocalFastPathRunning: Boolean = false,
 ) {
     Surface(
         color = VoiceSkin.BackgroundTop,
@@ -55,6 +59,7 @@ fun VoiceModeOverlay(
                         ),
                     ),
                 )
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 18.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -74,6 +79,7 @@ fun VoiceModeOverlay(
                 onStopSpeaking = onStopSpeaking,
                 onRetry = onRetry,
                 onClose = onClose,
+                isLocalFastPathRunning = isLocalFastPathRunning,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp),
