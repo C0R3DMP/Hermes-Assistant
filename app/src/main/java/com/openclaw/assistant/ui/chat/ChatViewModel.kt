@@ -160,8 +160,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // Set when user sends a message in nodeChat mode; cleared after TTS is triggered.
     // Avoids race condition between pendingRunCount→0 and chatMessages emitting.
-    private var pendingNodeChatTts = false
-    @Volatile private var pendingNodeChatVoiceTurnId: Long = 0L
+    // Per-request ownership: a generation counter plus the originating voice turn id,
+    // so overlapping requests cannot overwrite one another's pending state.
+    private data class PendingNodeChat(val generation: Long, val voiceTurnId: Long, val startedAtMs: Long)
+    private var pendingNodeChat: PendingNodeChat? = null
+    private var nodeChatGenerationCounter: Long = 0L
     
     // Sync current session with Settings if needed, or just let UI drive it?
     // Let's load the last one if available, or create new.
@@ -243,15 +246,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(messages = uiMessages)
                     }
                     // Trigger TTS when a new assistant message arrives after user sent a message
-                    if (uiMessages.size > previousCount && pendingNodeChatTts) {
+                    val pending = pendingNodeChat
+                    if (uiMessages.size > previousCount && pending != null) {
                         val lastMessage = uiMessages.lastOrNull()
                         if (lastMessage != null && !lastMessage.isUser) {
-                            val responseTurnId = pendingNodeChatVoiceTurnId
-                            pendingNodeChatTts = false
-                            pendingNodeChatVoiceTurnId = 0L
-                            stopThinkingSound()
-                            _uiState.update { it.copy(isThinking = false) }
-                            afterResponseReceived(lastMessage.text, voiceTurnId = responseTurnId)
+                            val responseGeneration = pending.generation
+                            val responseTurnId = pending.voiceTurnId
+                            // Invalidate this pending request immediately so a later
+                            // arrival cannot reuse it.
+                            pendingNodeChat = null
+                            // Ownership validation: reject stale/overwritten requests
+                            // before any side effect (TTS, state, timers, sounds).
+                            val stale = responseGeneration != nodeChatGenerationCounter ||
+                                (responseTurnId != 0L && responseTurnId != activeListeningTurnId)
+                            if (!stale) {
+                                stopThinkingSound()
+                                _uiState.update { it.copy(isThinking = false) }
+                                afterResponseReceived(lastMessage.text, voiceTurnId = responseTurnId)
+                            }
                         }
                     }
                     previousCount = uiMessages.size
@@ -271,7 +283,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         // pendingNodeChatTts is managed by chatMessages.collect.
                         stopThinkingSound()
                         _uiState.update { it.copy(isThinking = false) }
-                    } else if (pendingNodeChatTts) {
+                    } else if (pendingNodeChat != null) {
                         // Still waiting for response: set thinking
                         _uiState.update { it.copy(isThinking = true) }
                     }
@@ -617,10 +629,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun sendQuickAction(utterance: String) {
         if (utterance.isBlank()) return
         val app = getApplication<Application>()
+        val fromVoiceMode = voiceSession.isOpen && lastInputWasVoice
+        val requestVoiceTurnId = if (fromVoiceMode) activeListeningTurnId else 0L
         viewModelScope.launch {
             _uiState.update { it.copy(isLocalFastPathRunning = true, error = null) }
             try {
-                buildLocalVoiceFastPath(app).handle(utterance)
+                buildLocalVoiceFastPath(app, requestVoiceTurnId).handle(utterance)
             } finally {
                 _uiState.update { it.copy(isLocalFastPathRunning = false) }
             }
@@ -676,7 +690,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 afterResponseReceived(reply, voiceTurnId = voiceTurnId)
             },
-            fallbackToLlm = { utterance -> sendToBackend(utterance) },
+            fallbackToLlm = { utterance -> sendToBackend(utterance, voiceTurnId) },
         )
     }
 
@@ -696,8 +710,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             val attachmentsToProcess = _uiState.value.attachments
             _uiState.update { it.copy(error = null, attachments = emptyList(), isThinking = true) }
-            pendingNodeChatTts = true
-            pendingNodeChatVoiceTurnId = voiceTurnId
+            // Invalidate any older pending voice response before starting this one.
+            val oldPending = pendingNodeChat
+            if (oldPending != null && oldPending.voiceTurnId != 0L) {
+                runCatching { nodeRuntime.abortChat() }
+            }
+            nodeChatGenerationCounter++
+            pendingNodeChat = PendingNodeChat(
+                generation = nodeChatGenerationCounter,
+                voiceTurnId = voiceTurnId,
+                startedAtMs = System.currentTimeMillis(),
+            )
             startThinkingSound()
             scheduleInitialFillerPhrase()
             startWaitPhraseTimer() // Gateway 経由送信の待ちフレーズタイマー開始
@@ -720,7 +743,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         modelName = resolveSelectedOpenClawModel(),
                     )
                 } catch (e: Exception) {
-                    pendingNodeChatTts = false
+                    pendingNodeChat = null
                     cancelInitialFillerPhrase()
                     cancelWaitPhraseTimer()
                     stopThinkingSound()
@@ -882,7 +905,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         activeChatJob?.cancel()
         activeChatJob = null
         activeClient = null
-        pendingNodeChatTts = false
+        pendingNodeChat = null
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopThinkingSound()
@@ -893,12 +916,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false, voiceTurnId: Long = 0L) {
+        // Ownership validation: reject stale voice responses before any side effect.
+        if (voiceTurnId != 0L && voiceTurnId != activeListeningTurnId) {
+            Log.d(TAG, "Ignoring stale voice response (turnId=$voiceTurnId, active=$activeListeningTurnId)")
+            return
+        }
         voiceSession.endRequest()
         val replyTurnId = voiceTurnId
         if (!voiceSession.canSpeak(activeVoiceToken)) {
             // The Voice Mode session that asked for this reply is closed.
             // Keep the text, but do not speak it and do not listen again.
-            pendingNodeChatTts = false
+            pendingNodeChat = null
             releaseWakeLock()
             sendResumeBroadcast()
             return
@@ -1082,6 +1110,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // older capture carries an older id and changes nothing.
             val turnId = voiceTurnResumeGate.beginTurn()
             activeListeningTurnId = turnId
+            // Invalidate older pending node-chat voice responses so they cannot
+            // trigger TTS or mutate the new turn's state.
+            pendingNodeChat = null
 
             // Play listening cue before opening the mic so it does not trigger STT in Loop mode
             if (lastInputWasVoice) {
@@ -1385,8 +1416,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         // Cancel only a request that this Voice Mode session started.
         if (closeResult.cancelVoiceRequest) {
-            if (pendingNodeChatTts) {
-                pendingNodeChatTts = false
+            if (pendingNodeChat != null) {
+                pendingNodeChat = null
                 nodeRuntime.abortChat()
             }
             cancelActiveRequest()
@@ -1419,6 +1450,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun speak(text: String, listeningTurnId: Long = activeListeningTurnId) {
+        // Reject stale responses before any TTS init/playback.
+        if (listeningTurnId != 0L && listeningTurnId != activeListeningTurnId) {
+            Log.d(TAG, "Ignoring stale speak (turnId=$listeningTurnId, active=$activeListeningTurnId)")
+            return
+        }
         val cleanText = com.openclaw.assistant.speech.TTSUtils.stripMarkdownForSpeech(text)
         val previousJob = speakingJob
         val requestId = nextSpeechRequestId()

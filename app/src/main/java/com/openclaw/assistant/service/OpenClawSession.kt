@@ -1090,7 +1090,7 @@ class OpenClawSession(
             val text = primaryReply.text
             if (text.isNotBlank()) {
                 displayText.value = text
-                handleResponseReceived(text)
+                handleResponseReceived(text, voiceTurnId = voiceTurnId)
             } else {
                 cancelInitialFillerPhrase(); stopThinkingSound()
                 currentState.value = AssistantState.ERROR
@@ -1115,7 +1115,7 @@ class OpenClawSession(
                 val responseText = response.getResponseText()
                 if (responseText != null) {
                     displayText.value = responseText
-                    handleResponseReceived(responseText)
+                    handleResponseReceived(responseText, voiceTurnId = voiceTurnId)
                 } else if (response.error != null) {
                     cancelInitialFillerPhrase()
                     stopThinkingSound()
@@ -1139,6 +1139,11 @@ class OpenClawSession(
     }
 
     private suspend fun handleResponseReceived(responseText: String, alreadyPersisted: Boolean = false, voiceTurnId: Long = 0L) {
+        // Ownership validation: reject stale voice responses before any side effect.
+        if (voiceTurnId != 0L && voiceTurnId != activeListeningTurnId) {
+            Log.d(TAG, "Ignoring stale voice response (turnId=$voiceTurnId, active=$activeListeningTurnId)")
+            return
+        }
         voiceSession.endRequest()
         val replyTurnId = voiceTurnId
         val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
@@ -1252,6 +1257,11 @@ class OpenClawSession(
 
     private fun speakResponse(text: String, listeningTurnId: Long = activeListeningTurnId) {
         Log.d(TAG, "speakResponse() called, text length=${text.length}")
+        // Reject stale responses before any TTS init/playback.
+        if (listeningTurnId != 0L && listeningTurnId != activeListeningTurnId) {
+            Log.d(TAG, "Ignoring stale speakResponse (turnId=$listeningTurnId, active=$activeListeningTurnId)")
+            return
+        }
         val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
         val replyTurnId = listeningTurnId
         if (!voiceSession.canSpeak(sessionToken)) return
