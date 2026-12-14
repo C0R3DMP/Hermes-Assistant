@@ -116,6 +116,42 @@ class VoiceResumeDecisionTest {
     }
 
     @Test
+    fun staleResponseFromOlderTurnDoesNotResumeNewerTurn() {
+        val guard = VoiceSessionGuard()
+        val token = guard.open()
+        val oldTurn = gate.beginTurn()
+        val newTurn = gate.beginTurn()
+
+        assertFalse(
+            "a stale response must not resume a newer turn",
+            ttsResumeDecision(true, guard, token, oldTurn),
+        )
+        assertTrue(
+            "the active turn can still resume exactly once",
+            ttsResumeDecision(true, guard, token, newTurn),
+        )
+        assertFalse(
+            "a duplicate response for the active turn remains rejected",
+            ttsResumeDecision(true, guard, token, newTurn),
+        )
+    }
+
+    @Test
+    fun manualListeningStartInvalidatesOlderPendingResponse() {
+        val oldTurn = gate.beginTurn()
+        val newTurn = gate.beginTurn()
+
+        assertFalse(
+            "an older pending response cannot claim after a manual start",
+            gate.onReplyFinished(oldTurn),
+        )
+        assertTrue(
+            "the manually started turn keeps its own resume claim",
+            gate.onReplyFinished(newTurn),
+        )
+    }
+
+    @Test
     fun ttsCompletionWithHandsFreeDisabledDoesNotResumeListening() {
         val guard = VoiceSessionGuard()
         val token = guard.open()

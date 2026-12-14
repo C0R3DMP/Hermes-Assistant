@@ -748,6 +748,9 @@ class OpenClawSession(
     private fun sendToOpenClaw(message: String) {
         Log.d(TAG, "sendToOpenClaw() called, transitioning to THINKING")
         val requestToken = voiceSession.beginRequest(fromVoiceMode = true)
+        // Capture the listening turn that owns this request now, so a delayed
+        // response cannot bind itself to a turn that starts later.
+        val requestVoiceTurnId = activeListeningTurnId
         activeVoiceToken = requestToken
         currentState.value = AssistantState.THINKING
         // The microphone is closed now, so do not keep exclusive audio focus
@@ -757,8 +760,8 @@ class OpenClawSession(
 
         scope.launch {
             // A short on-device command answers here, before any network call.
-            if (runLocalVoiceFastPath(message)) return@launch
-            sendToVoiceBackend(message, requestToken)
+            if (runLocalVoiceFastPath(message, requestVoiceTurnId)) return@launch
+            sendToVoiceBackend(message, requestToken, requestVoiceTurnId)
         }
     }
 
@@ -769,8 +772,8 @@ class OpenClawSession(
      *
      * @return true when the bridge ran the command, so the caller skips the LLM.
      */
-    private suspend fun runLocalVoiceFastPath(message: String): Boolean {
-        val outcome = buildLocalVoiceFastPath().handle(message)
+    private suspend fun runLocalVoiceFastPath(message: String, voiceTurnId: Long): Boolean {
+        val outcome = buildLocalVoiceFastPath(voiceTurnId).handle(message)
         if (BuildConfig.DEBUG) {
             // Never log the spoken text itself.
             Log.d(TAG, "Voice fast path outcome=$outcome")
@@ -778,7 +781,7 @@ class OpenClawSession(
         return outcome == LocalFastPathOutcome.HANDLED
     }
 
-    private fun buildLocalVoiceFastPath(): LocalVoiceIntentDispatcher {
+    private fun buildLocalVoiceFastPath(voiceTurnId: Long = 0L): LocalVoiceIntentDispatcher {
         val registry = com.openclaw.assistant.bridge.BridgeRegistry()
         val config = com.openclaw.assistant.bridge.MobileBridgeConfig.getInstance(context)
         return LocalVoiceIntentDispatcher(
@@ -802,14 +805,14 @@ class OpenClawSession(
             deliverReply = { reply ->
                 displayText.value = reply
                 // The dispatcher already saved both turns.
-                handleResponseReceived(reply, alreadyPersisted = true)
+                handleResponseReceived(reply, alreadyPersisted = true, voiceTurnId = voiceTurnId)
             },
             // This caller sends the utterance to the LLM when nothing matched.
             fallbackToLlm = {},
         )
     }
 
-    private suspend fun sendToVoiceBackend(message: String, requestToken: VoiceSessionGuard.Token) {
+    private suspend fun sendToVoiceBackend(message: String, requestToken: VoiceSessionGuard.Token, voiceTurnId: Long = 0L) {
         startThinkingSound()
 
         // 相槌フレーズの再生（LLMへのリクエストと並行して実行）
@@ -874,7 +877,7 @@ class OpenClawSession(
                 val text = primaryReply.text
                 if (text.isNotBlank()) {
                     displayText.value = text
-                    handleResponseReceived(text)
+                    handleResponseReceived(text, voiceTurnId = voiceTurnId)
                 } else {
                     cancelInitialFillerPhrase()
                     stopThinkingSound()
@@ -885,9 +888,9 @@ class OpenClawSession(
             }
 
             if (openClawTarget) {
-                sendViaGateway(message)
+                sendViaGateway(message, voiceTurnId)
             } else {
-                sendViaHttp(message, voiceBackendId)
+                sendViaHttp(message, voiceBackendId, voiceTurnId)
             }
         }
     }
@@ -1004,7 +1007,7 @@ class OpenClawSession(
         auxiliarySpeechJob = playbackJob
     }
 
-    private suspend fun sendViaGateway(message: String) {
+    private suspend fun sendViaGateway(message: String, voiceTurnId: Long = 0L) {
         val nodeRuntime = (context.applicationContext as OpenClawApplication).nodeRuntime
         if (!nodeRuntime.chatHealthOk.value) {
             cancelInitialFillerPhrase()
@@ -1041,7 +1044,7 @@ class OpenClawSession(
 
             if (responseText != null) {
                 displayText.value = responseText
-                handleResponseReceived(responseText)
+                handleResponseReceived(responseText, voiceTurnId = voiceTurnId)
             } else {
                 cancelInitialFillerPhrase()
                 stopThinkingSound()
@@ -1058,7 +1061,7 @@ class OpenClawSession(
         }
     }
 
-    private suspend fun sendViaHttp(message: String, backendId: String? = null) {
+    private suspend fun sendViaHttp(message: String, backendId: String? = null, voiceTurnId: Long = 0L) {
         val agentId = settings.defaultAgentId.takeIf { it.isNotBlank() && it != "main" }
 
         startWaitPhraseTimer()
@@ -1135,9 +1138,9 @@ class OpenClawSession(
         )
     }
 
-    private suspend fun handleResponseReceived(responseText: String, alreadyPersisted: Boolean = false) {
+    private suspend fun handleResponseReceived(responseText: String, alreadyPersisted: Boolean = false, voiceTurnId: Long = 0L) {
         voiceSession.endRequest()
-        val replyTurnId = activeListeningTurnId
+        val replyTurnId = voiceTurnId
         val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
         if (!voiceSession.canSpeak(sessionToken)) {
             cancelInitialFillerPhrase()

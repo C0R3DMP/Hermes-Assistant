@@ -161,6 +161,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // Set when user sends a message in nodeChat mode; cleared after TTS is triggered.
     // Avoids race condition between pendingRunCount→0 and chatMessages emitting.
     private var pendingNodeChatTts = false
+    @Volatile private var pendingNodeChatVoiceTurnId: Long = 0L
     
     // Sync current session with Settings if needed, or just let UI drive it?
     // Let's load the last one if available, or create new.
@@ -245,10 +246,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     if (uiMessages.size > previousCount && pendingNodeChatTts) {
                         val lastMessage = uiMessages.lastOrNull()
                         if (lastMessage != null && !lastMessage.isUser) {
+                            val responseTurnId = pendingNodeChatVoiceTurnId
                             pendingNodeChatTts = false
+                            pendingNodeChatVoiceTurnId = 0L
                             stopThinkingSound()
                             _uiState.update { it.copy(isThinking = false) }
-                            afterResponseReceived(lastMessage.text)
+                            afterResponseReceived(lastMessage.text, voiceTurnId = responseTurnId)
                         }
                     }
                     previousCount = uiMessages.size
@@ -558,6 +561,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // A voice message belongs to the open Voice Mode session. Its token
         // makes late speech from this reply invalid after the screen closes.
         val fromVoiceMode = voiceSession.isOpen && lastInputWasVoice
+        // Capture the listening turn that owns this request now. The response
+        // may arrive after another turn starts, so it must not re-read the
+        // mutable activeListeningTurnId later.
+        val requestVoiceTurnId = if (fromVoiceMode) activeListeningTurnId else 0L
         activeVoiceToken = if (fromVoiceMode) voiceSession.beginRequest(fromVoiceMode = true) else {
             voiceSession.beginRequest(fromVoiceMode = false)
             null
@@ -568,7 +575,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Anything that is not a clear command goes down the normal LLM path.
         if (lastInputWasVoice && _uiState.value.attachments.isEmpty()) {
             val app = getApplication<Application>()
-            val dispatcher = buildLocalVoiceFastPath(app)
+            val dispatcher = buildLocalVoiceFastPath(app, requestVoiceTurnId)
             viewModelScope.launch {
                 _uiState.update { it.copy(isLocalFastPathRunning = true) }
                 try {
@@ -584,7 +591,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        sendToBackend(text)
+        sendToBackend(text, requestVoiceTurnId)
     }
 
     /**
@@ -639,7 +646,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * [afterResponseReceived] so VoiceSessionGuard, the continuous voice loop and
      * the speech provider behave exactly like a backend reply.
      */
-    private fun buildLocalVoiceFastPath(app: Application): LocalVoiceIntentDispatcher {
+    private fun buildLocalVoiceFastPath(app: Application, voiceTurnId: Long = 0L): LocalVoiceIntentDispatcher {
         val registry = com.openclaw.assistant.bridge.BridgeRegistry()
         val config = com.openclaw.assistant.bridge.MobileBridgeConfig.getInstance(app)
         return LocalVoiceIntentDispatcher(
@@ -667,7 +674,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         ),
                     )
                 }
-                afterResponseReceived(reply)
+                afterResponseReceived(reply, voiceTurnId = voiceTurnId)
             },
             fallbackToLlm = { utterance -> sendToBackend(utterance) },
         )
@@ -676,7 +683,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun currentChatSessionId(): String =
         _currentSessionId.value ?: settings.sessionId.ifBlank { "agentvoice-chat" }
 
-    private fun sendToBackend(text: String) {
+    private fun sendToBackend(text: String, voiceTurnId: Long = 0L) {
         if (shouldUseNodeChatForCurrentTarget()) {
             // Check gateway health before sending; if not ready, show a clear error
             // instead of letting the message silently fail inside ChatController.
@@ -690,6 +697,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val attachmentsToProcess = _uiState.value.attachments
             _uiState.update { it.copy(error = null, attachments = emptyList(), isThinking = true) }
             pendingNodeChatTts = true
+            pendingNodeChatVoiceTurnId = voiceTurnId
             startThinkingSound()
             scheduleInitialFillerPhrase()
             startWaitPhraseTimer() // Gateway 経由送信の待ちフレーズタイマー開始
@@ -734,12 +742,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 if (useNodeChat) {
-                    sendViaSelectedBackendInline(sessionId, text, httpAttachments)
+                    sendViaSelectedBackendInline(sessionId, text, httpAttachments, voiceTurnId)
                     return@launch
                 }
                 // The user turn is persisted inside sendViaHttp before any
                 // network call so every backend path keeps history.
-                sendViaHttp(sessionId, text, httpAttachments)
+                sendViaHttp(sessionId, text, httpAttachments, voiceTurnId)
             } catch (e: Exception) {
                 cancelInitialFillerPhrase()
                 cancelWaitPhraseTimer()
@@ -753,6 +761,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sessionId: String,
         text: String,
         attachments: List<PendingFileAttachment>,
+        voiceTurnId: Long = 0L,
     ) {
         if (attachments.isNotEmpty()) {
             throw IllegalStateException("Attachments are only supported with OpenClaw chat in this build.")
@@ -770,10 +779,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         stopThinkingSound()
         _uiState.update { state -> state.copy(isThinking = false) }
-        afterResponseReceived(backendText, alreadySpoken = consumeStreamedSpeechFlag())
+        afterResponseReceived(backendText, alreadySpoken = consumeStreamedSpeechFlag(), voiceTurnId = voiceTurnId)
     }
 
-    private fun sendViaHttp(sessionId: String, text: String, attachments: List<PendingFileAttachment> = emptyList()) {
+    private fun sendViaHttp(sessionId: String, text: String, attachments: List<PendingFileAttachment> = emptyList(), voiceTurnId: Long = 0L) {
         val httpUrl = settings.getChatCompletionsUrl()
         val authToken = settings.authToken.takeIf { it.isNotBlank() }
         val effectiveAgentId = getEffectiveAgentId()
@@ -796,7 +805,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId)
                     stopThinkingSound()
                     _uiState.update { it.copy(isThinking = false) }
-                    afterResponseReceived(streamed, alreadySpoken = consumeStreamedSpeechFlag())
+                    afterResponseReceived(streamed, alreadySpoken = consumeStreamedSpeechFlag(), voiceTurnId = voiceTurnId)
                     return@launch
                 }
 
@@ -810,7 +819,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     viewModelScope.launch {
                         stopThinkingSound()
                         _uiState.update { it.copy(isThinking = false) }
-                        afterResponseReceived(backendText)
+                        afterResponseReceived(backendText, voiceTurnId = voiceTurnId)
                     }
                     return@launch
                 }
@@ -833,7 +842,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         viewModelScope.launch {
                             stopThinkingSound()
                             _uiState.update { it.copy(isThinking = false) }
-                            afterResponseReceived(responseText)
+                            afterResponseReceived(responseText, voiceTurnId = voiceTurnId)
                         }
                     },
                     onFailure = { error ->
@@ -883,9 +892,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false) {
+    private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false, voiceTurnId: Long = 0L) {
         voiceSession.endRequest()
-        val replyTurnId = activeListeningTurnId
+        val replyTurnId = voiceTurnId
         if (!voiceSession.canSpeak(activeVoiceToken)) {
             // The Voice Mode session that asked for this reply is closed.
             // Keep the text, but do not speak it and do not listen again.
