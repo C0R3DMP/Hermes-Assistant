@@ -100,6 +100,13 @@ class SpeechRecognizerManager(private val context: Context) {
      */
     private val lifecycle = SpeechCaptureLifecycle()
 
+    /**
+     * S3: bounded wait for the main thread to finish a release. While a
+     * release is still pending a new capture is refused, so an old and a new
+     * recognizer never overlap.
+     */
+    private val releaseGate = RecognizerReleaseGate()
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var foregroundContextRef: WeakReference<Context>? = null
@@ -144,6 +151,21 @@ class SpeechRecognizerManager(private val context: Context) {
         // One explicit start replaces any capture that is still open, so two
         // recognizers can never hold the microphone at the same time.
         stopListening()
+
+        // S3: the previous release did not finish within its bounded wait, so
+        // its recognizer may still hold the microphone. Refuse this start
+        // instead of letting two recognizers overlap. The next explicit start
+        // tries again once the queued release has completed.
+        if (releaseGate.isPending()) {
+            android.util.Log.w(
+                "SpeechRecognizerManager",
+                "A recognizer release is still pending, refusing to start a new capture",
+            )
+            trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_speech_busy)))
+            close()
+            return@callbackFlow
+        }
+
         val handle = captureGuard.begin()
         if (handle == null) {
             android.util.Log.w("SpeechRecognizerManager", "A capture is still open, refusing to start a second one")
@@ -400,21 +422,28 @@ class SpeechRecognizerManager(private val context: Context) {
      * so callers (and especially [startListening]) never race the old release.
      */
     private fun destroyRecognizer(recognizer: SpeechRecognizer) {
+        // Register the release before it can complete, so a fast main thread
+        // cannot leave the gate pending forever.
+        releaseGate.beginRelease()
         val action = {
             try {
-                recognizer.setRecognitionListener(null)
-            } catch (_: Exception) {
-            }
-            try {
-                // cancel() ends the capture session; destroy() frees the client.
-                recognizer.cancel()
-            } catch (e: Exception) {
-                android.util.Log.w("SpeechRecognizerManager", "Recognizer cancel failed", e)
-            }
-            try {
-                recognizer.destroy()
-            } catch (e: Exception) {
-                android.util.Log.w("SpeechRecognizerManager", "Recognizer destroy failed", e)
+                try {
+                    recognizer.setRecognitionListener(null)
+                } catch (_: Exception) {
+                }
+                try {
+                    // cancel() ends the capture session; destroy() frees the client.
+                    recognizer.cancel()
+                } catch (e: Exception) {
+                    android.util.Log.w("SpeechRecognizerManager", "Recognizer cancel failed", e)
+                }
+                try {
+                    recognizer.destroy()
+                } catch (e: Exception) {
+                    android.util.Log.w("SpeechRecognizerManager", "Recognizer destroy failed", e)
+                }
+            } finally {
+                releaseGate.completeRelease()
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -435,19 +464,22 @@ class SpeechRecognizerManager(private val context: Context) {
                 return
             }
             // S3: wait for the queued release to complete, not for a fixed
-            // delay. A timeout here would let the caller create a new
-            // recognizer while the old one is still held by the main thread.
-            var warned = false
-            while (true) {
+            // delay. Every wait is a bounded slice, so a lost or blocked main
+            // thread cannot block this caller forever. On the timeout or an
+            // interrupt the release stays pending, and startListening() then
+            // refuses a new capture: no indefinite block and no overlap.
+            while (latch.count > 0L) {
+                val waitMs = releaseGate.nextWaitMs()
+                if (waitMs <= 0L) {
+                    android.util.Log.e(
+                        "SpeechRecognizerManager",
+                        "The main thread did not release the recognizer within " +
+                            "${RecognizerReleaseGate.DEFAULT_TIMEOUT_MS} ms; new captures are refused",
+                    )
+                    break
+                }
                 try {
-                    if (latch.await(5, java.util.concurrent.TimeUnit.SECONDS)) break
-                    if (!warned) {
-                        warned = true
-                        android.util.Log.w(
-                            "SpeechRecognizerManager",
-                            "Still waiting for the main thread to release the recognizer",
-                        )
-                    }
+                    latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     android.util.Log.w(

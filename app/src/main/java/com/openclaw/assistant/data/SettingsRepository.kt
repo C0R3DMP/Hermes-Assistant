@@ -204,6 +204,11 @@ class SettingsRepository(context: Context) {
      * The recognizer can report no result at all. After this time the voice
      * session stops waiting. 120 seconds is the default, so behaviour does not
      * change for an install that never sets this value.
+     *
+     * This is an internal preference, not a user-facing setting: no screen
+     * reads or writes it. Values below
+     * [com.openclaw.assistant.speech.VoiceListenWatchdog.MIN_MS] are replaced
+     * by the default on write and on read.
      */
     var voiceListenWatchdogMs: Long
         get() = prefs.getLong(

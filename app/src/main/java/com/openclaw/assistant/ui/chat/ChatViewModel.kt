@@ -32,6 +32,7 @@ import com.openclaw.assistant.ui.voice.ContinuousVoicePolicy
 import com.openclaw.assistant.ui.voice.LocalFastPathOutcome
 import com.openclaw.assistant.ui.voice.LocalVoiceIntentDispatcher
 import com.openclaw.assistant.ui.voice.VoiceSessionGuard
+import com.openclaw.assistant.ui.voice.VoiceTurnResumeGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -915,7 +916,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 sessionOpen = voiceSession.isOpen,
                                 isCurrentToken = voiceSession.isCurrent(sessionToken),
                                 lastInputWasVoice = lastInputWasVoice,
-                            )
+                            ) && claimListeningResume()
                         ) {
                             startListeningInternal(
                                 initialDelayMs = 0L,
@@ -947,7 +948,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         sessionOpen = voiceSession.isOpen,
                         isCurrentToken = voiceSession.isCurrent(sessionToken),
                         lastInputWasVoice = lastInputWasVoice,
-                    )
+                    ) && claimListeningResume()
                 ) {
                     startListeningInternal(
                         initialDelayMs = 0L,
@@ -958,6 +959,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /**
+     * S6: this turn claims its one listening resume. True only for the first
+     * reply end of the turn, so a repeated TTS completion opens no second
+     * capture. The microphone is only opened after the reply finished, so the
+     * existing barge-in policy is unchanged.
+     */
+    private fun claimListeningResume(): Boolean = voiceTurnResumeGate.onReplyFinished()
 
     private var lastInputWasVoice = false
     private var lastVoiceSubmissionText: String? = null
@@ -983,6 +992,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var streamingSpeechRequestId = 0L
     private var lastReplySpokenByStream = false
     private var listeningJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * S6: one owner for the listening resume of a hands-free turn, so a silence
+     * report and the end of the reply cannot resume the microphone twice or
+     * not at all. See [VoiceTurnResumeGate].
+     */
+    private val voiceTurnResumeGate = VoiceTurnResumeGate()
+
     /** Language the recognizer detected for the last utterance, used as a TTS hint. */
     @Volatile private var detectedInputLanguage: String? = null
 
@@ -1050,6 +1067,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // S6: set when a silence error arrives while the assistant is
             // still busy. The microphone stays closed until the reply finishes.
             var pausedForReply = false
+            // S6: identity of this listening turn. A late silence report of an
+            // older capture carries an older id and changes nothing.
+            val turnId = voiceTurnResumeGate.beginTurn()
 
             // Play listening cue before opening the mic so it does not trigger STT in Loop mode
             if (lastInputWasVoice) {
@@ -1129,6 +1149,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     result.code == 12 /* ERROR_LANGUAGE_NOT_SUPPORTED */ ||
                                     result.code == 13 /* ERROR_LANGUAGE_UNAVAILABLE */
 
+                                // S6: ask the one owner of this turn what this
+                                // silence report means. The policy answer is the
+                                // existing one; the gate adds the turn identity
+                                // and the exactly-once resume.
+                                val silenceDecision = voiceTurnResumeGate.onSilenceWhileBusy(
+                                    turnId = turnId,
+                                    keepLoop = ContinuousVoicePolicy.shouldKeepContinuousLoopAfterSilence(
+                                        errorCode = result.code,
+                                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                                        isMuted = _uiState.value.isVoiceMicMuted,
+                                        sessionOpen = voiceSession.isOpen,
+                                        assistantBusy = _uiState.value.isThinking || _uiState.value.isSpeaking,
+                                    ),
+                                )
+
                                 if (isLanguageUnsupported && effectiveLanguage != null) {
                                     Log.w(TAG, "Speech language '$effectiveLanguage' unsupported, falling back to system default")
                                     effectiveLanguage = null
@@ -1139,18 +1174,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     _uiState.update { it.copy(isListening = false, partialText = "") }
                                     speechManager.destroy()
                                     delay(500)
-                                } else if (ContinuousVoicePolicy.shouldKeepContinuousLoopAfterSilence(
-                                        errorCode = result.code,
-                                        continuousVoiceLoop = settings.continuousVoiceLoop,
-                                        isMuted = _uiState.value.isVoiceMicMuted,
-                                        sessionOpen = voiceSession.isOpen,
-                                        assistantBusy = _uiState.value.isThinking || _uiState.value.isSpeaking,
-                                    )
-                                ) {
+                                } else if (silenceDecision == VoiceTurnResumeGate.SilenceDecision.PAUSE_FOR_REPLY) {
                                     // S6: the assistant is still thinking. End this
                                     // capture, keep the session, and let the TTS
                                     // completion path reopen the microphone.
                                     Log.d(TAG, "Silence while the assistant is busy: resume listening after the reply")
+                                    _uiState.update { it.copy(isListening = false, error = null) }
+                                    pausedForReply = true
+                                } else if (silenceDecision == VoiceTurnResumeGate.SilenceDecision.IGNORED) {
+                                    // S6: a duplicate or stale silence report. End
+                                    // this capture and open nothing while the
+                                    // assistant is busy.
+                                    Log.d(TAG, "Duplicate or stale silence report, keeping the microphone closed")
                                     _uiState.update { it.copy(isListening = false, error = null) }
                                     pausedForReply = true
                                 } else if (ContinuousVoicePolicy.isGracefulSilenceTimeout(

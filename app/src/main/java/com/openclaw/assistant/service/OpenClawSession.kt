@@ -65,6 +65,7 @@ import com.openclaw.assistant.ui.voice.ContinuousVoicePolicy
 import com.openclaw.assistant.ui.voice.VoiceModeCard
 import com.openclaw.assistant.ui.voice.VoicePhase
 import com.openclaw.assistant.ui.voice.VoiceSessionGuard
+import com.openclaw.assistant.ui.voice.VoiceTurnResumeGate
 import com.openclaw.assistant.ui.voice.LocalFastPathOutcome
 import com.openclaw.assistant.ui.voice.LocalVoiceAvailability
 import com.openclaw.assistant.ui.voice.LocalVoiceIntentDispatcher
@@ -498,6 +499,13 @@ class OpenClawSession(
 
     private val voiceSession = VoiceSessionGuard()
     private var listeningJob: Job? = null
+
+    /**
+     * S6: one owner for the listening resume of a hands-free turn, so a silence
+     * report and the end of the reply cannot resume the microphone twice or
+     * not at all. See [VoiceTurnResumeGate].
+     */
+    private val voiceTurnResumeGate = VoiceTurnResumeGate()
     private var listeningReadyFallbackJob: Job? = null
     private var speakingJob: Job? = null
     @Volatile private var activeVoiceToken: VoiceSessionGuard.Token? = null
@@ -505,6 +513,14 @@ class OpenClawSession(
     private val isVoiceMicMuted = mutableStateOf(false)
     private val continuousVoiceLoop = mutableStateOf(settings.continuousVoiceLoop)
     @Volatile private var detectedInputLanguage: String? = null
+
+    /**
+     * S6: this turn claims its one listening resume. True only for the first
+     * reply end of the turn, so a repeated TTS completion opens no second
+     * capture. The microphone is only opened after the reply finished, so the
+     * existing barge-in policy is unchanged.
+     */
+    private fun claimListeningResume(): Boolean = voiceTurnResumeGate.onReplyFinished()
 
     private fun startListening(initialDelayMs: Long = 50L) {
         Log.d(TAG, "startListening() called, currentState=${currentState.value}, listeningJob=${listeningJob}, speakingJob=${speakingJob}")
@@ -550,6 +566,9 @@ class OpenClawSession(
             // capture ends, the session stays open, and the TTS completion
             // path decides when the microphone may reopen.
             var pausedForReply = false
+            // S6: identity of this listening turn. A late silence report of an
+            // older capture carries an older id and changes nothing.
+            val turnId = voiceTurnResumeGate.beginTurn()
             // S7: named, configurable watchdog; 120 s by default.
             val listenWatchdogMs = VoiceListenWatchdog.effective(settings.voiceListenWatchdogMs)
             var effectiveLanguage: String? = settings.speechLanguage.ifEmpty { null }
@@ -619,23 +638,37 @@ class OpenClawSession(
                                     result.code == 12 /* ERROR_LANGUAGE_NOT_SUPPORTED */ ||
                                     result.code == 13 /* ERROR_LANGUAGE_UNAVAILABLE */
 
-                                if (isLanguageUnsupported && effectiveLanguage != null) {
-                                    Log.w(TAG, "Speech language '$effectiveLanguage' unsupported, falling back to Auto")
-                                    effectiveLanguage = null
-                                    speechManager.destroy()
-                                    delay(300)
-                                } else if (ContinuousVoicePolicy.shouldKeepContinuousLoopAfterSilence(
+                                // S6: ask the one owner of this turn what this
+                                // silence report means. The policy answer is the
+                                // existing one; the gate adds the turn identity
+                                // and the exactly-once resume.
+                                val silenceDecision = voiceTurnResumeGate.onSilenceWhileBusy(
+                                    turnId = turnId,
+                                    keepLoop = ContinuousVoicePolicy.shouldKeepContinuousLoopAfterSilence(
                                         errorCode = result.code,
                                         continuousVoiceLoop = settings.continuousVoiceLoop,
                                         isMuted = isVoiceMicMuted.value,
                                         sessionOpen = voiceSession.isOpen && !isUserDismissed,
                                         assistantBusy = currentState.value == AssistantState.THINKING ||
                                             currentState.value == AssistantState.SPEAKING,
-                                    )
-                                ) {
+                                    ),
+                                )
+
+                                if (isLanguageUnsupported && effectiveLanguage != null) {
+                                    Log.w(TAG, "Speech language '$effectiveLanguage' unsupported, falling back to Auto")
+                                    effectiveLanguage = null
+                                    speechManager.destroy()
+                                    delay(300)
+                                } else if (silenceDecision == VoiceTurnResumeGate.SilenceDecision.PAUSE_FOR_REPLY) {
                                     // S6: the reply is still coming. Do not end the
                                     // loop and do not reopen the mic during TTS.
                                     Log.d(TAG, "Silence while AI is ${currentState.value}: keep the loop for the reply")
+                                    pausedForReply = true
+                                } else if (silenceDecision == VoiceTurnResumeGate.SilenceDecision.IGNORED) {
+                                    // S6: a duplicate or stale silence report. End
+                                    // this capture and open nothing while the
+                                    // assistant is busy.
+                                    Log.d(TAG, "Duplicate or stale silence report: keeping the microphone closed")
                                     pausedForReply = true
                                 } else if (ContinuousVoicePolicy.isGracefulSilenceTimeout(
                                         errorCode = result.code,
@@ -1140,7 +1173,7 @@ class OpenClawSession(
                     sessionOpen = voiceSession.isOpen && !isUserDismissed,
                     isCurrentToken = voiceSession.isCurrent(sessionToken),
                     lastInputWasVoice = true,
-                )
+                ) && claimListeningResume()
             ) {
                 startListening(initialDelayMs = 0L)
             }
@@ -1299,7 +1332,7 @@ class OpenClawSession(
                                 sessionOpen = voiceSession.isOpen && !isUserDismissed,
                                 isCurrentToken = voiceSession.isCurrent(sessionToken),
                                 lastInputWasVoice = true,
-                            )
+                            ) && claimListeningResume()
                         ) {
                             startListening(initialDelayMs = 0L)
                         }

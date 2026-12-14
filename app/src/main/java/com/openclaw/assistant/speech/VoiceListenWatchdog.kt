@@ -6,6 +6,12 @@ package com.openclaw.assistant.speech
  * The recognizer can fail to report any result (for example when the device is
  * locked). The voice session then stops waiting after this time. The value is a
  * named setting: 120 seconds is the default and keeps the previous behaviour.
+ *
+ * Scope of the setting (S7): it is an **internal preference**, not a user-facing
+ * setting. It is read from [com.openclaw.assistant.data.SettingsRepository] and
+ * no screen shows or changes it, so a normal install always uses the 120 second
+ * default. A later stage can add a control without changing the key or the
+ * default.
  */
 object VoiceListenWatchdog {
 

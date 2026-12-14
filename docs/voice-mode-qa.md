@@ -256,3 +256,13 @@ word.
 | S1-4 | Silence while THINKING | Ask a long question, stay silent while the reply is generated. | The reply still speaks and the microphone reopens after TTS. | |
 | S1-5 | Watchdog default | Ask a question, then leave the phone locked and silent. | Listening ends after 120 s, as before. | |
 | S1-6 | No microphone during TTS | Let a long reply play without speaking. | The privacy badge stays off while TTS speaks. | |
+| S1-7 | Silence, then reply end | Stay silent while a long reply is generated. | The reply speaks, then the microphone opens exactly once. | |
+| S1-8 | Reply end, then silence | Let the reply finish, then stay silent for one more turn. | One capture opens; no second capture opens from the late silence report. | |
+| S1-9 | Blocked main thread | Not reproducible by hand; covered by the JVM tests of `RecognizerReleaseGate`. | No new capture starts while a release is still pending. | |
+
+### S7 watchdog scope
+
+The listening watchdog (`voiceListenWatchdogMs`, default 120 s) is an
+**internal preference**. No screen shows or changes it, so this build always
+uses the default. It is not a user-facing setting, and no UI was added in this
+follow-up.
