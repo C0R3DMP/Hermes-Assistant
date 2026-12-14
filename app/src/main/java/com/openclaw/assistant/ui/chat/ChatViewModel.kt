@@ -1100,19 +1100,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         speechManager.stopListening()
 
         val startedForVoiceSession = requireOpenSession && voiceSession.isOpen
+        // S6: open the listening turn synchronously so invalidation of older
+        // pending responses happens before any coroutine is scheduled.
+        val turnId = voiceTurnResumeGate.beginTurn()
+        activeListeningTurnId = turnId
+        // Invalidate older pending node-chat voice responses so they cannot
+        // trigger TTS or mutate the new turn's state.
+        pendingNodeChat = null
         listeningJob = viewModelScope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
             // S6: set when a silence error arrives while the assistant is
             // still busy. The microphone stays closed until the reply finishes.
             var pausedForReply = false
-            // S6: identity of this listening turn. A late silence report of an
-            // older capture carries an older id and changes nothing.
-            val turnId = voiceTurnResumeGate.beginTurn()
-            activeListeningTurnId = turnId
-            // Invalidate older pending node-chat voice responses so they cannot
-            // trigger TTS or mutate the new turn's state.
-            pendingNodeChat = null
 
             // Play listening cue before opening the mic so it does not trigger STT in Loop mode
             if (lastInputWasVoice) {
@@ -1347,6 +1347,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Current Voice Mode session state, for the screen and for tests. */
     fun voiceSessionState(): VoiceSessionGuard.State = voiceSession.state
+
+    /** Test/inspection hooks for response-ownership verification. */
+    fun setActiveListeningTurnIdForTest(turnId: Long) { activeListeningTurnId = turnId }
+    fun getActiveListeningTurnIdForTest(): Long = activeListeningTurnId
+    fun afterResponseReceivedForTest(responseText: String, alreadySpoken: Boolean = false, voiceTurnId: Long = 0L) {
+        afterResponseReceived(responseText, alreadySpoken, voiceTurnId)
+    }
+    fun speakForTest(text: String, listeningTurnId: Long = activeListeningTurnId) {
+        speak(text, listeningTurnId)
+    }
+    fun setPendingNodeChatForTest(generation: Long, voiceTurnId: Long) {
+        pendingNodeChat = PendingNodeChat(generation, voiceTurnId, System.currentTimeMillis())
+    }
+    fun getPendingNodeChatGenerationForTest(): Long = pendingNodeChat?.generation ?: 0L
+    fun getPendingNodeChatVoiceTurnIdForTest(): Long = pendingNodeChat?.voiceTurnId ?: 0L
+    fun clearPendingNodeChatForTest() { pendingNodeChat = null }
+    fun getNodeChatGenerationCounterForTest(): Long = nodeChatGenerationCounter
+    fun setNodeChatGenerationCounterForTest(value: Long) { nodeChatGenerationCounter = value }
 
     /** Called by the chat screen when Voice Mode opens or closes. */
     fun setContinuousVoiceLoop(enabled: Boolean) {
