@@ -112,6 +112,38 @@ class VoiceTurnResumeGateTest {
     }
 
     @Test
+    fun staleReplyCompletionFromOlderTurnIsRejected() {
+        val turnA = gate.beginTurn()
+        assertEquals(
+            VoiceTurnResumeGate.SilenceDecision.PAUSE_FOR_REPLY,
+            gate.onSilenceWhileBusy(turnA, keepLoop = true),
+        )
+        assertTrue(gate.isPausedForReply())
+
+        // Turn B starts before Turn A's delayed TTS completion arrives.
+        val turnB = gate.beginTurn()
+        assertTrue(turnB > turnA)
+
+        assertFalse(
+            "Turn A's delayed completion must not claim Turn B's resume",
+            gate.onReplyFinished(turnA),
+        )
+        assertFalse(
+            "Turn A's delayed completion must not reset Turn B's state",
+            gate.isPausedForReply(),
+        )
+
+        assertTrue(
+            "Turn B can still claim its own resume exactly once",
+            gate.onReplyFinished(turnB),
+        )
+        assertFalse(
+            "Duplicate completion for Turn B remains rejected",
+            gate.onReplyFinished(turnB),
+        )
+    }
+
+    @Test
     fun silenceFromAnUnknownTurnIsIgnored() {
         val turn = gate.beginTurn()
 

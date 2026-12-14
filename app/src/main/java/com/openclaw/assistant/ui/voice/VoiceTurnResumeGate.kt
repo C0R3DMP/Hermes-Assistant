@@ -65,14 +65,28 @@ internal class VoiceTurnResumeGate {
     /**
      * The reply finished (speech completed, or TTS was off).
      *
+     * [turnId] must be the turn that started the TTS. A delayed completion
+     * from an older turn is ignored, so it can neither claim nor reset the
+     * newer turn.
+     *
      * @return true exactly once per turn: the caller may start the one listening
      *     resume that this turn still owes.
      */
-    fun onReplyFinished(): Boolean = synchronized(lock) {
+    fun onReplyFinished(turnId: Long): Boolean = synchronized(lock) {
+        if (turnId != this.turnId) return false
         if (resumeClaimed) return false
         resumeClaimed = true
         pausedForReply = false
         true
+    }
+
+    /**
+     * Compatibility overload for the current turn. It is equivalent to calling
+     * [onReplyFinished] with the active turn id.
+     */
+    fun onReplyFinished(): Boolean {
+        val currentTurnId = synchronized(lock) { this.turnId }
+        return onReplyFinished(currentTurnId)
     }
 
     /** True while a capture ended and no resume was claimed yet. */

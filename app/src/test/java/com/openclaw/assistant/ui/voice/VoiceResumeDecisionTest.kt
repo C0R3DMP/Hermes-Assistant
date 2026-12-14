@@ -19,6 +19,7 @@ class VoiceResumeDecisionTest {
         continuousVoiceLoop: Boolean,
         guard: VoiceSessionGuard,
         token: VoiceSessionGuard.Token?,
+        turnId: Long,
         muted: Boolean = false,
         lastInputWasVoice: Boolean = true,
     ): Boolean {
@@ -30,7 +31,7 @@ class VoiceResumeDecisionTest {
             lastInputWasVoice = lastInputWasVoice,
         )
         // Mirror ChatViewModel.speak(): claim the resume only when the policy allows it.
-        return policyAllows && if (policyAllows) gate.onReplyFinished() else false
+        return policyAllows && if (policyAllows) gate.onReplyFinished(turnId) else false
     }
 
     @Test
@@ -45,7 +46,7 @@ class VoiceResumeDecisionTest {
         )
         assertTrue(gate.isPausedForReply())
 
-        assertTrue("the reply completion must resume once", ttsResumeDecision(true, guard, token))
+        assertTrue("the reply completion must resume once", ttsResumeDecision(true, guard, token, turn))
         assertFalse("the pause must be cleared after the resume", gate.isPausedForReply())
 
         assertFalse("a second TTS completion must not resume", gate.onReplyFinished())
@@ -55,7 +56,7 @@ class VoiceResumeDecisionTest {
     fun replyCompletionBeforeSilenceDoesNotResumeTwice() {
         val turn = gate.beginTurn()
 
-        assertTrue("first reply completion claims the resume", gate.onReplyFinished())
+        assertTrue("first reply completion claims the resume", gate.onReplyFinished(turn))
         val nextTurn = gate.beginTurn()
 
         assertEquals(
@@ -68,11 +69,11 @@ class VoiceResumeDecisionTest {
 
     @Test
     fun duplicateReplyCompletionIsRejected() {
-        gate.beginTurn()
+        val turn = gate.beginTurn()
 
-        assertTrue(gate.onReplyFinished())
-        assertFalse(gate.onReplyFinished())
-        assertFalse(gate.onReplyFinished())
+        assertTrue(gate.onReplyFinished(turn))
+        assertFalse(gate.onReplyFinished(turn))
+        assertFalse(gate.onReplyFinished(turn))
     }
 
     @Test
@@ -101,7 +102,7 @@ class VoiceResumeDecisionTest {
         )
         assertFalse("the older turn must not pause the newer one", gate.isPausedForReply())
 
-        assertTrue("the newer turn can still claim its own resume", gate.onReplyFinished())
+        assertTrue("the newer turn can still claim its own resume", gate.onReplyFinished(newTurn))
         assertTrue(newTurn > oldTurn)
     }
 
@@ -109,20 +110,20 @@ class VoiceResumeDecisionTest {
     fun ttsCompletionWithHandsFreeEnabledResumesListening() {
         val guard = VoiceSessionGuard()
         val token = guard.open()
-        gate.beginTurn()
+        val turn = gate.beginTurn()
 
-        assertTrue("hands-free enabled must reopen the microphone", ttsResumeDecision(true, guard, token))
+        assertTrue("hands-free enabled must reopen the microphone", ttsResumeDecision(true, guard, token, turn))
     }
 
     @Test
     fun ttsCompletionWithHandsFreeDisabledDoesNotResumeListening() {
         val guard = VoiceSessionGuard()
         val token = guard.open()
-        gate.beginTurn()
+        val turn = gate.beginTurn()
 
-        assertFalse("hands-free disabled must not reopen the microphone", ttsResumeDecision(false, guard, token))
+        assertFalse("hands-free disabled must not reopen the microphone", ttsResumeDecision(false, guard, token, turn))
 
         // The gate must remain unclaimed so a later enabled turn can still claim it.
-        assertTrue("the resume was not claimed while disabled", gate.onReplyFinished())
+        assertTrue("the resume was not claimed while disabled", gate.onReplyFinished(turn))
     }
 }

@@ -885,6 +885,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false) {
         voiceSession.endRequest()
+        val replyTurnId = activeListeningTurnId
         if (!voiceSession.canSpeak(activeVoiceToken)) {
             // The Voice Mode session that asked for this reply is closed.
             // Keep the text, but do not speak it and do not listen again.
@@ -916,7 +917,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 sessionOpen = voiceSession.isOpen,
                                 isCurrentToken = voiceSession.isCurrent(sessionToken),
                                 lastInputWasVoice = lastInputWasVoice,
-                            ) && claimListeningResume()
+                            ) && claimListeningResume(replyTurnId)
                         ) {
                             startListeningInternal(
                                 initialDelayMs = 0L,
@@ -930,7 +931,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     sendResumeBroadcast()
                 }
             } else {
-                speak(responseText)
+                speak(responseText, replyTurnId)
             }
         } else if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                 continuousVoiceLoop = settings.continuousVoiceLoop,
@@ -948,7 +949,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         sessionOpen = voiceSession.isOpen,
                         isCurrentToken = voiceSession.isCurrent(sessionToken),
                         lastInputWasVoice = lastInputWasVoice,
-                    ) && claimListeningResume()
+                    ) && claimListeningResume(replyTurnId)
                 ) {
                     startListeningInternal(
                         initialDelayMs = 0L,
@@ -966,7 +967,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * capture. The microphone is only opened after the reply finished, so the
      * existing barge-in policy is unchanged.
      */
-    private fun claimListeningResume(): Boolean = voiceTurnResumeGate.onReplyFinished()
+    private fun claimListeningResume(turnId: Long): Boolean = voiceTurnResumeGate.onReplyFinished(turnId)
 
     private var lastInputWasVoice = false
     private var lastVoiceSubmissionText: String? = null
@@ -999,6 +1000,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * not at all. See [VoiceTurnResumeGate].
      */
     private val voiceTurnResumeGate = VoiceTurnResumeGate()
+    @Volatile private var activeListeningTurnId: Long = 0L
 
     /** Language the recognizer detected for the last utterance, used as a TTS hint. */
     @Volatile private var detectedInputLanguage: String? = null
@@ -1070,6 +1072,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // S6: identity of this listening turn. A late silence report of an
             // older capture carries an older id and changes nothing.
             val turnId = voiceTurnResumeGate.beginTurn()
+            activeListeningTurnId = turnId
 
             // Play listening cue before opening the mic so it does not trigger STT in Loop mode
             if (lastInputWasVoice) {
@@ -1406,7 +1409,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         cancelAndAwaitSpeechReplacement(previousJob, stopPlayback = { ttsManager?.stop() })
     }
 
-    private fun speak(text: String) {
+    private fun speak(text: String, listeningTurnId: Long = activeListeningTurnId) {
         val cleanText = com.openclaw.assistant.speech.TTSUtils.stripMarkdownForSpeech(text)
         val previousJob = speakingJob
         val requestId = nextSpeechRequestId()
@@ -1439,6 +1442,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
+                val replyTurnId = listeningTurnId
                 if (success && ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                         continuousVoiceLoop = settings.continuousVoiceLoop,
                         isMuted = _uiState.value.isVoiceMicMuted,
@@ -1459,7 +1463,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             sessionOpen = voiceSession.isOpen,
                             isCurrentToken = voiceSession.isCurrent(sessionToken),
                             lastInputWasVoice = lastInputWasVoice,
-                        ) && claimListeningResume()
+                        ) && claimListeningResume(replyTurnId)
                     ) {
                         startListeningInternal(
                             initialDelayMs = 0L,
