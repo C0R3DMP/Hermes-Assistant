@@ -48,5 +48,30 @@ object ContinuousVoicePolicy {
         continuousVoiceLoop &&
             !isMuted &&
             sessionOpen &&
-            (errorCode == ERROR_NO_MATCH || errorCode == ERROR_SPEECH_TIMEOUT)
+            isSilenceError(errorCode)
+
+    /**
+     * S6: a silence error that arrives while the assistant is still thinking
+     * or speaking must not end the hands-free loop.
+     *
+     * The microphone stays closed for now. The reply's TTS completion path
+     * reopens it only when the existing barge-in and continuous-loop policy
+     * allows that, so the microphone is never opened during TTS.
+     */
+    fun shouldKeepContinuousLoopAfterSilence(
+        errorCode: Int?,
+        continuousVoiceLoop: Boolean,
+        isMuted: Boolean,
+        sessionOpen: Boolean,
+        assistantBusy: Boolean,
+    ): Boolean =
+        isSilenceError(errorCode) &&
+            continuousVoiceLoop &&
+            !isMuted &&
+            sessionOpen &&
+            assistantBusy
+
+    /** True for the two provider errors that only mean "no speech detected". */
+    fun isSilenceError(errorCode: Int?): Boolean =
+        errorCode == ERROR_NO_MATCH || errorCode == ERROR_SPEECH_TIMEOUT
 }

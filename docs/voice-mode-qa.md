@@ -240,3 +240,19 @@ visible in the status bar.
 
 If a badge stays on, run `adb shell dumpsys media.audio_flinger | grep -i record`
 and check which client still records, then attach the logcat output.
+
+## 9. Stage 1 — STT lifecycle fixes (S1–S7)
+
+Status: **NOT RUN on a real device.** The JVM tests prove capture ownership,
+exactly-once release, the silence policy and the watchdog default. Only a phone
+can prove microphone ownership, TTS output, the privacy indicator and the wake
+word.
+
+| ID | Test | Steps | Expected | Result |
+| --- | --- | --- | --- | --- |
+| S1-1 | Concurrent start and stop | Open and close Voice Mode quickly five times. | No crash, one badge, no "refusing to start" loop. | |
+| S1-2 | Stale capture release | Start, stop, start again during the first stop. | The new capture keeps the microphone; the old one does not close it. | |
+| S1-3 | Exactly-once release | Stop the same capture with X, back and the scrim in turn. | No double release; the badge goes off once. | |
+| S1-4 | Silence while THINKING | Ask a long question, stay silent while the reply is generated. | The reply still speaks and the microphone reopens after TTS. | |
+| S1-5 | Watchdog default | Ask a question, then leave the phone locked and silent. | Listening ends after 120 s, as before. | |
+| S1-6 | No microphone during TTS | Let a long reply play without speaking. | The privacy badge stays off while TTS speaks. | |

@@ -54,6 +54,22 @@ class SpeechRecognizerManager(private val context: Context) {
         /** API level 34 (Android 14) added EXTRA_ENABLE_LANGUAGE_SWITCH. */
         const val LANGUAGE_SWITCH_API = 34
 
+        /**
+         * Minimum speech length asked of the provider. The silence extras are
+         * advisory: Android does not guarantee that a recognition service
+         * honors them. A short minimum avoids cutting off a quick answer; the
+         * complete-silence length stays at the user timeout so a short clause
+         * pause does not finalize the turn.
+         */
+        const val MINIMUM_SPEECH_LENGTH_MS = 1_000L
+
+        fun completeSilenceLengthMs(silenceTimeoutMs: Long): Long = silenceTimeoutMs
+
+        fun possiblyCompleteSilenceLengthMs(silenceTimeoutMs: Long): Long = silenceTimeoutMs
+
+        fun minimumSpeechLengthMs(silenceTimeoutMs: Long): Long =
+            minOf(MINIMUM_SPEECH_LENGTH_MS, silenceTimeoutMs)
+
         fun resolveRecognitionConfig(
             language: String?,
             sdkInt: Int = Build.VERSION.SDK_INT,
@@ -76,17 +92,15 @@ class SpeechRecognizerManager(private val context: Context) {
         }
     }
 
-    private class ActiveCapture(
-        val handle: MicrophoneCapture.Handle,
-        val recognizer: SpeechRecognizer,
-    )
-
     private val captureGuard = MicrophoneCapture()
-    private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** The recognizer that holds the microphone now, if any. */
-    @Volatile
-    private var activeCapture: ActiveCapture? = null
+    /**
+     * Start, stop and release state. One independent lock object guards every
+     * transition; a start can no longer race a stop on another thread.
+     */
+    private val lifecycle = SpeechCaptureLifecycle()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var foregroundContextRef: WeakReference<Context>? = null
 
@@ -138,16 +152,30 @@ class SpeechRecognizerManager(private val context: Context) {
             return@callbackFlow
         }
 
+        val capture = lifecycle.begin(handle)
+        if (capture == null) {
+            captureGuard.finish(handle)
+            trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_speech_busy)))
+            close()
+            return@callbackFlow
+        }
+
         val recognizer = withContext(Dispatchers.Main) { createRecognizer() }
         if (recognizer == null) {
-            captureGuard.finish(handle)
+            releaseCapture(capture)
             trySend(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_speech_client)))
             close()
             return@callbackFlow
         }
 
-        synchronized(this) {
-            activeCapture = ActiveCapture(handle, recognizer)
+        if (!lifecycle.attach(capture, recognizer)) {
+            // A stop or a newer start won the race while this recognizer was
+            // being created. It must never take the microphone of the current
+            // capture, so destroy it here instead of attaching it.
+            destroyRecognizer(recognizer)
+            releaseCapture(capture)
+            close()
+            return@callbackFlow
         }
         android.util.Log.d("SpeechRecognizerManager", "Capture started, isAuto=${langConfig.isAuto}")
 
@@ -199,13 +227,10 @@ class SpeechRecognizerManager(private val context: Context) {
 
                 emit(SpeechResult.Error(errorMessage, error))
 
-                // Soft errors (No Match, Timeout) can reuse the instance for
-                // speed. Every other error releases the microphone now.
-                val isSoftError = error == SpeechRecognizer.ERROR_NO_MATCH ||
-                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                if (!isSoftError) {
-                    releaseCapture(handle)
-                }
+                // The capture is finished. Release it exactly once here; the
+                // close path sees an already released capture and destroys
+                // nothing twice. A soft error is not reused silently.
+                releaseCapture(capture)
 
                 close()
             }
@@ -287,10 +312,20 @@ class SpeechRecognizerManager(private val context: Context) {
             // guarantee that every recognition service honors them, and some
             // services impose their own endpointing. Keeping both silence lengths
             // at the requested timeout avoids a shorter "possibly complete"
-            // threshold from finalizing a turn during a short clause pause.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, silenceTimeoutMs)
+            // threshold from finalizing a turn during a short clause pause. The
+            // minimum speech length stays short so a quick answer is accepted.
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                completeSilenceLengthMs(silenceTimeoutMs),
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                possiblyCompleteSilenceLengthMs(silenceTimeoutMs),
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                minimumSpeechLengthMs(silenceTimeoutMs),
+            )
         }
 
         // Run on Main thread
@@ -300,15 +335,15 @@ class SpeechRecognizerManager(private val context: Context) {
             } catch (e: Exception) {
                 android.util.Log.e("SpeechRecognizerManager", "startListening() failed", e)
                 emit(SpeechResult.Error(context.getString(com.openclaw.assistant.R.string.error_start_failed, e.message)))
-                releaseCapture(handle)
+                releaseCapture(capture)
                 close()
             }
         }
 
         awaitClose {
             // The collector stopped (X button, activity destroy, new start).
-            // Release by handle only, so an old flow cannot touch a new capture.
-            releaseCapture(handle)
+            // Release by capture only, so an old flow cannot touch a new one.
+            releaseCapture(capture)
         }
     }
 
@@ -331,12 +366,7 @@ class SpeechRecognizerManager(private val context: Context) {
      * so a queued callback can no longer emit a result.
      */
     fun stopListening() {
-        val capture = synchronized(this) {
-            val current = activeCapture ?: return
-            activeCapture = null
-            current
-        }
-        releaseCapture(capture.handle, capture)
+        releaseCapture(lifecycle.take())
     }
 
     /** Alias of [stopListening]; kept for existing call sites. */
@@ -344,21 +374,17 @@ class SpeechRecognizerManager(private val context: Context) {
         stopListening()
     }
 
-    private fun releaseCapture(handle: MicrophoneCapture.Handle, known: ActiveCapture? = null) {
-        val capture = synchronized(this) {
-            val current = activeCapture
-            if (current != null && current.handle.id == handle.id) {
-                activeCapture = null
-                current
-            } else {
-                null
-            }
-        } ?: known
-
-        // Finish the guard first: late callbacks are rejected from this moment.
-        val released = captureGuard.finish(handle)
-        if (!released) return
-        val recognizer = capture?.recognizer
+    /**
+     * Releases one capture. Exactly-once: the lifecycle returns the recognizer
+     * to the first call only. A stale capture (an old flow that closes after a
+     * newer start) owns nothing, so it can neither skip nor repeat the destroy
+     * of the newer recognizer.
+     */
+    private fun releaseCapture(capture: SpeechCaptureLifecycle.Capture?) {
+        // Finish the ownership guard first: late callbacks are rejected from
+        // this moment. The destroy below does not depend on that result.
+        (capture?.handle as? MicrophoneCapture.Handle)?.let { captureGuard.finish(it) }
+        val recognizer = lifecycle.release(capture) as SpeechRecognizer?
         if (recognizer != null) {
             destroyRecognizer(recognizer)
         }
@@ -395,21 +421,41 @@ class SpeechRecognizerManager(private val context: Context) {
             action()
         } else {
             val latch = java.util.concurrent.CountDownLatch(1)
-            mainHandler.post {
+            val posted = mainHandler.post {
                 try {
                     action()
                 } finally {
                     latch.countDown()
                 }
             }
-            try {
-                // Never wait forever: a stalled main thread must not deadlock the
-                // caller or leave a capture half-released.
-                if (!latch.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                    android.util.Log.w("SpeechRecognizerManager", "Timed out waiting for recognizer release on the main thread")
+            if (!posted) {
+                // The main looper is gone; release on this thread so the
+                // recognizer is never leaked while its action stays queued.
+                action()
+                return
+            }
+            // S3: wait for the queued release to complete, not for a fixed
+            // delay. A timeout here would let the caller create a new
+            // recognizer while the old one is still held by the main thread.
+            var warned = false
+            while (true) {
+                try {
+                    if (latch.await(5, java.util.concurrent.TimeUnit.SECONDS)) break
+                    if (!warned) {
+                        warned = true
+                        android.util.Log.w(
+                            "SpeechRecognizerManager",
+                            "Still waiting for the main thread to release the recognizer",
+                        )
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    android.util.Log.w(
+                        "SpeechRecognizerManager",
+                        "Interrupted while waiting for the recognizer release",
+                    )
+                    break
                 }
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
             }
         }
     }

@@ -1047,6 +1047,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         listeningJob = viewModelScope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
+            // S6: set when a silence error arrives while the assistant is
+            // still busy. The microphone stays closed until the reply finishes.
+            var pausedForReply = false
 
             // Play listening cue before opening the mic so it does not trigger STT in Loop mode
             if (lastInputWasVoice) {
@@ -1059,7 +1062,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             var effectiveLanguage: String? = settings.speechLanguage.ifEmpty { null }
 
             try {
-                while (isActive && !hasActuallySpoken) {
+                while (isActive && !hasActuallySpoken && !pausedForReply) {
                     // A closed Voice Mode session stops the loop before a new
                     // recognizer is created.
                     if (startedForVoiceSession && !voiceSession.isOpen) break
@@ -1136,6 +1139,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     _uiState.update { it.copy(isListening = false, partialText = "") }
                                     speechManager.destroy()
                                     delay(500)
+                                } else if (ContinuousVoicePolicy.shouldKeepContinuousLoopAfterSilence(
+                                        errorCode = result.code,
+                                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                                        isMuted = _uiState.value.isVoiceMicMuted,
+                                        sessionOpen = voiceSession.isOpen,
+                                        assistantBusy = _uiState.value.isThinking || _uiState.value.isSpeaking,
+                                    )
+                                ) {
+                                    // S6: the assistant is still thinking. End this
+                                    // capture, keep the session, and let the TTS
+                                    // completion path reopen the microphone.
+                                    Log.d(TAG, "Silence while the assistant is busy: resume listening after the reply")
+                                    _uiState.update { it.copy(isListening = false, error = null) }
+                                    pausedForReply = true
                                 } else if (ContinuousVoicePolicy.isGracefulSilenceTimeout(
                                         errorCode = result.code,
                                         continuousVoiceLoop = settings.continuousVoiceLoop,

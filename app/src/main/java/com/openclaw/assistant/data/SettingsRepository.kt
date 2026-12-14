@@ -198,6 +198,25 @@ class SettingsRepository(context: Context) {
                 .apply()
         }
 
+    /**
+     * Watchdog for one listening turn of the continuous voice loop (S7).
+     *
+     * The recognizer can report no result at all. After this time the voice
+     * session stops waiting. 120 seconds is the default, so behaviour does not
+     * change for an install that never sets this value.
+     */
+    var voiceListenWatchdogMs: Long
+        get() = prefs.getLong(
+            KEY_VOICE_LISTEN_WATCHDOG_MS,
+            com.openclaw.assistant.speech.VoiceListenWatchdog.DEFAULT_MS,
+        )
+        set(value) = prefs.edit()
+            .putLong(
+                KEY_VOICE_LISTEN_WATCHDOG_MS,
+                com.openclaw.assistant.speech.VoiceListenWatchdog.effective(value),
+            )
+            .apply()
+
     // Resume Latest Session
     var resumeLatestSession: Boolean
         get() = prefs.getBoolean(KEY_RESUME_LATEST_SESSION, false)
@@ -434,6 +453,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
         private const val KEY_SPEECH_LANGUAGE = "speech_language"
         private const val KEY_CONTINUOUS_VOICE_LOOP = "continuous_voice_loop"
+        private const val KEY_VOICE_LISTEN_WATCHDOG_MS = "voice_listen_watchdog_ms"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_HAS_COMPLETED_SETUP = "has_completed_setup"
         

@@ -49,6 +49,7 @@ import com.openclaw.assistant.speech.SpeechRecognizerManager
 import com.openclaw.assistant.speech.TTSManager
 import com.openclaw.assistant.speech.TTSState
 import com.openclaw.assistant.speech.SpeechResult
+import com.openclaw.assistant.speech.VoiceListenWatchdog
 import com.openclaw.assistant.speech.TTSUtils
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
@@ -545,13 +546,19 @@ class OpenClawSession(
         listeningJob = scope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
+            // S6: set when silence arrives while the assistant is busy. The
+            // capture ends, the session stays open, and the TTS completion
+            // path decides when the microphone may reopen.
+            var pausedForReply = false
+            // S7: named, configurable watchdog; 120 s by default.
+            val listenWatchdogMs = VoiceListenWatchdog.effective(settings.voiceListenWatchdogMs)
             var effectiveLanguage: String? = settings.speechLanguage.ifEmpty { null }
 
             // Play listening cue before opening the mic so it isn't captured in Loop mode
             voiceCues.play(com.openclaw.assistant.speech.VoiceCue.LISTENING)
             delay(maxOf(initialDelayMs, 120L))
 
-            while (isActive && !hasActuallySpoken && voiceSession.isCurrent(sessionToken) && voiceSession.isOpen) {
+            while (isActive && !hasActuallySpoken && !pausedForReply && voiceSession.isCurrent(sessionToken) && voiceSession.isOpen) {
                 // Request audio focus
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -566,7 +573,7 @@ class OpenClawSession(
                         android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 }
 
-                val listenResult = withTimeoutOrNull(120_000L) {
+                val listenResult = withTimeoutOrNull(listenWatchdogMs) {
                     speechManager.startListening(effectiveLanguage, settings.speechSilenceTimeout).collect { result ->
                         if (!voiceSession.isCurrent(sessionToken) || !voiceSession.isOpen) return@collect
                         when (result) {
@@ -617,6 +624,19 @@ class OpenClawSession(
                                     effectiveLanguage = null
                                     speechManager.destroy()
                                     delay(300)
+                                } else if (ContinuousVoicePolicy.shouldKeepContinuousLoopAfterSilence(
+                                        errorCode = result.code,
+                                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                                        isMuted = isVoiceMicMuted.value,
+                                        sessionOpen = voiceSession.isOpen && !isUserDismissed,
+                                        assistantBusy = currentState.value == AssistantState.THINKING ||
+                                            currentState.value == AssistantState.SPEAKING,
+                                    )
+                                ) {
+                                    // S6: the reply is still coming. Do not end the
+                                    // loop and do not reopen the mic during TTS.
+                                    Log.d(TAG, "Silence while AI is ${currentState.value}: keep the loop for the reply")
+                                    pausedForReply = true
                                 } else if (ContinuousVoicePolicy.isGracefulSilenceTimeout(
                                         errorCode = result.code,
                                         continuousVoiceLoop = settings.continuousVoiceLoop,
@@ -636,16 +656,11 @@ class OpenClawSession(
                                     speechManager.destroy()
                                     delay(500)
                                 } else if (isTimeout) {
-                                    // Timeout - close session without error screen
-                                    // But only if AI is not currently thinking or speaking
-                                    val state = currentState.value
-                                    if (state == AssistantState.THINKING || state == AssistantState.SPEAKING) {
-                                        Log.d(TAG, "Speech timeout but AI is $state, not closing session")
-                                        hasActuallySpoken = true // break the loop but don't finish
-                                    } else {
-                                        playTone(android.media.ToneGenerator.TONE_PROP_NACK, 100)
-                                        finish() // Close the session
-                                    }
+                                    // No reply is in flight (the busy case above kept
+                                    // the loop), so nothing would reopen the mic.
+                                    playTone(android.media.ToneGenerator.TONE_PROP_NACK, 100)
+                                    finish() // Close the session
+                                    hasActuallySpoken = true
                                 } else {
                                     playTone(android.media.ToneGenerator.TONE_PROP_NACK, 100)
                                     currentState.value = AssistantState.ERROR
@@ -659,13 +674,19 @@ class OpenClawSession(
                 }
 
                 if (listenResult == null && !hasActuallySpoken) {
-                    Log.w(TAG, "Speech recognition timed out (30s). Device may be locked.")
-                    // Manual timeout - only close session if not thinking/speaking
                     val state = currentState.value
-                    if (state == AssistantState.THINKING || state == AssistantState.SPEAKING) {
-                        Log.d(TAG, "Manual timeout but AI is $state, not closing session")
-                        hasActuallySpoken = true // break the loop but don't finish
+                    if (ContinuousVoicePolicy.shouldKeepContinuousLoopAfterSilence(
+                            errorCode = ContinuousVoicePolicy.ERROR_SPEECH_TIMEOUT,
+                            continuousVoiceLoop = settings.continuousVoiceLoop,
+                            isMuted = isVoiceMicMuted.value,
+                            sessionOpen = voiceSession.isOpen && !isUserDismissed,
+                            assistantBusy = state == AssistantState.THINKING || state == AssistantState.SPEAKING,
+                        )
+                    ) {
+                        Log.d(TAG, "Listening watchdog (${listenWatchdogMs}ms) while AI is $state: keep the loop for the reply")
+                        pausedForReply = true
                     } else {
+                        Log.w(TAG, "Speech recognition timed out (${listenWatchdogMs}ms). Device may be locked.")
                         finish() // Close the session
                         hasActuallySpoken = true
                     }

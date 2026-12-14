@@ -90,6 +90,28 @@ class SpeechRecognizerManagerTest {
         assertNull(VoiceLanguage.detectBcp47Tag("   "))
     }
 
+    /**
+     * S4: the silence extras only advise the provider. The complete silence
+     * length stays at the requested timeout so a short clause pause does not
+     * finalize a turn, but the minimum speech length is short and never blocks
+     * a quick answer.
+     */
+    @Test
+    fun silenceTuningKeepsMinimumSpeechShortAndCompleteAtTimeout() {
+        val timeout = 2500L
+        assertEquals(timeout, SpeechRecognizerManager.completeSilenceLengthMs(timeout))
+        assertEquals(timeout, SpeechRecognizerManager.possiblyCompleteSilenceLengthMs(timeout))
+        assertEquals(
+            SpeechRecognizerManager.MINIMUM_SPEECH_LENGTH_MS,
+            SpeechRecognizerManager.minimumSpeechLengthMs(timeout),
+        )
+        assertTrue(
+            "the minimum speech length must be shorter than the complete silence",
+            SpeechRecognizerManager.minimumSpeechLengthMs(timeout) < timeout,
+        )
+        assertEquals("a short timeout is respected as is", 400L, SpeechRecognizerManager.minimumSpeechLengthMs(400L))
+    }
+
     @Test
     fun voiceLanguageDetectsEachSupportedLanguage() {
         assertEquals(VoiceLanguage.SpokenLanguage.ARABIC, VoiceLanguage.detect("مرحبا"))
