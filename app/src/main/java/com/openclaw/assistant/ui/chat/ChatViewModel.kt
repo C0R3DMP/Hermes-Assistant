@@ -1459,7 +1459,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             sessionOpen = voiceSession.isOpen,
                             isCurrentToken = voiceSession.isCurrent(sessionToken),
                             lastInputWasVoice = lastInputWasVoice,
-                        )
+                        ) && claimListeningResume()
                     ) {
                         startListeningInternal(
                             initialDelayMs = 0L,
