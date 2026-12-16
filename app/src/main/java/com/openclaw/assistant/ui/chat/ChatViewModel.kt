@@ -34,11 +34,11 @@ import com.openclaw.assistant.ui.voice.LocalVoiceIntentDispatcher
 import com.openclaw.assistant.ui.voice.VoiceSessionGuard
 import com.openclaw.assistant.ui.voice.VoiceTurnResumeGate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -698,6 +698,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _currentSessionId.value ?: settings.sessionId.ifBlank { "agentvoice-chat" }
 
     private fun sendToBackend(text: String, voiceTurnId: Long = 0L) {
+        if (isCleared) return
         if (shouldUseNodeChatForCurrentTarget()) {
             // Check gateway health before sending; if not ready, show a clear error
             // instead of letting the message silently fail inside ChatController.
@@ -743,6 +744,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         modelName = resolveSelectedOpenClawModel(),
                     )
                 } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     pendingNodeChat = null
                     cancelInitialFillerPhrase()
                     cancelWaitPhraseTimer()
@@ -772,6 +774,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // network call so every backend path keeps history.
                 sendViaHttp(sessionId, text, httpAttachments, voiceTurnId)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 cancelInitialFillerPhrase()
                 cancelWaitPhraseTimer()
                 stopThinkingSound()
@@ -786,6 +789,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         attachments: List<PendingFileAttachment>,
         voiceTurnId: Long = 0L,
     ) {
+        if (isCleared) return
         if (attachments.isNotEmpty()) {
             throw IllegalStateException("Attachments are only supported with OpenClaw chat in this build.")
         }
@@ -800,19 +804,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             chatRepository.addMessage(sessionId, legacy, isUser = false)
             legacy
         }
+        if (isCleared) return
         stopThinkingSound()
         _uiState.update { state -> state.copy(isThinking = false) }
         afterResponseReceived(backendText, alreadySpoken = consumeStreamedSpeechFlag(), voiceTurnId = voiceTurnId)
     }
 
     private fun sendViaHttp(sessionId: String, text: String, attachments: List<PendingFileAttachment> = emptyList(), voiceTurnId: Long = 0L) {
+        if (isCleared) return
         val httpUrl = settings.getChatCompletionsUrl()
         val authToken = settings.authToken.takeIf { it.isNotBlank() }
         val effectiveAgentId = getEffectiveAgentId()
 
-        chatRepository.applicationScope.launch {
-            activeChatJob = currentCoroutineContext()[Job]
+        // Cancel any prior in-flight request before starting a new one so
+        // overlapping sends cannot orphan an earlier job or its server run.
+        val priorJob = activeChatJob
+        val priorClient = activeClient
+        priorJob?.cancel()
+        if (activeChatJob === priorJob) activeChatJob = null
+        if (priorClient != null && activeClient === priorClient) {
+            activeClient = null
+            chatRepository.applicationScope.launch { runCatching { priorClient.stopCurrentRun() } }
+        }
+
+        val job = chatRepository.applicationScope.launch {
+            var invocationClient: AgentClient? = null
             try {
+                if (isCleared) return@launch
                 // Persist the user turn before the network call so no backend
                 // path loses conversation history.
                 chatRepository.addMessage(sessionId, text, isUser = true)
@@ -825,7 +843,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     target.type != BackendType.OPENCLAW_GATEWAY &&
                     attachments.isEmpty()
                 ) {
-                    val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId)
+                    val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId) { client ->
+                        invocationClient = client
+                    }
+                    if (isCleared) return@launch
                     stopThinkingSound()
                     _uiState.update { it.copy(isThinking = false) }
                     afterResponseReceived(streamed, alreadySpoken = consumeStreamedSpeechFlag(), voiceTurnId = voiceTurnId)
@@ -840,6 +861,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (backendText != null) {
                     chatRepository.addMessage(sessionId, backendText, isUser = false)
                     viewModelScope.launch {
+                        if (isCleared) return@launch
                         stopThinkingSound()
                         _uiState.update { it.copy(isThinking = false) }
                         afterResponseReceived(backendText, voiceTurnId = voiceTurnId)
@@ -863,6 +885,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         chatRepository.addMessage(sessionId, responseText, isUser = false)
 
                         viewModelScope.launch {
+                            if (isCleared) return@launch
                             stopThinkingSound()
                             _uiState.update { it.copy(isThinking = false) }
                             afterResponseReceived(responseText, voiceTurnId = voiceTurnId)
@@ -870,6 +893,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     onFailure = { error ->
                         viewModelScope.launch {
+                            if (isCleared) return@launch
                             cancelInitialFillerPhrase()
                             stopThinkingSound()
                             _uiState.update { it.copy(isThinking = false, error = error.message) }
@@ -878,21 +902,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             } catch (e: CancellationException) {
                 // User cancelled: keep whatever already arrived, no error banner.
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                _uiState.update { it.copy(isThinking = false) }
+                if (!isCleared) {
+                    cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
+                    stopThinkingSound()
+                    _uiState.update { it.copy(isThinking = false) }
+                }
             } catch (e: Exception) {
                 viewModelScope.launch {
+                    if (isCleared) return@launch
                     cancelInitialFillerPhrase()
                     stopThinkingSound()
                     _uiState.update { it.copy(isThinking = false, error = e.message) }
                 }
             } finally {
-                activeChatJob = null
-                activeClient = null
+                val currentJob = currentCoroutineContext()[Job]
+                if (activeChatJob === currentJob) activeChatJob = null
+                val ic = invocationClient
+                if (ic != null && activeClient === ic) activeClient = null
             }
         }
+        activeChatJob = job
     }
 
     /**
@@ -911,11 +941,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         stopThinkingSound()
         _uiState.update { it.copy(isThinking = false) }
         if (client != null) {
-            viewModelScope.launch { runCatching { client.stopCurrentRun() } }
+            if (isCleared) {
+                chatRepository.applicationScope.launch { runCatching { client.stopCurrentRun() } }
+            } else {
+                viewModelScope.launch { runCatching { client.stopCurrentRun() } }
+            }
         }
     }
 
     private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false, voiceTurnId: Long = 0L) {
+        // A cleared ViewModel must not speak, listen or update its state.
+        if (isCleared) return
         // Ownership validation: reject stale voice responses before any side effect.
         if (voiceTurnId != 0L && voiceTurnId != activeListeningTurnId) {
             Log.d(TAG, "Ignoring stale voice response (turnId=$voiceTurnId, active=$activeListeningTurnId)")
@@ -1063,8 +1099,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var detectedInputLanguage: String? = null
 
     /** Chat request currently in flight, used by [cancelActiveRequest]. */
-    private var activeChatJob: Job? = null
+    @Volatile private var activeChatJob: Job? = null
     @Volatile private var activeClient: AgentClient? = null
+    @Volatile private var isCleared = false
 
     fun attachSpeechContext(context: Context) {
         speechManager.attachForegroundContext(context)
@@ -1937,6 +1974,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        isCleared = true
+        cancelActiveRequest()
         super.onCleared()
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
@@ -2030,10 +2069,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sessionId: String,
         text: String,
         agentId: String?,
+        onClientCreated: ((AgentClient) -> Unit)? = null,
     ): String {
         val ctx = getApplication<Application>().applicationContext
         val client = AgentClientFactory.create(target)
         activeClient = client
+        onClientCreated?.invoke(client)
+        // Close the race where onCleared() ran before this client was registered:
+        // stop the server run and abort instead of continuing after clear.
+        if (isCleared || !currentCoroutineContext().isActive) {
+            if (activeClient === client) activeClient = null
+            chatRepository.applicationScope.launch { runCatching { client.stopCurrentRun() } }
+            throw CancellationException("ViewModel cleared")
+        }
         val placeholderId = "stream-" + UUID.randomUUID()
         val collected = StringBuilder()
         val run = AgentDiagnostics.beginMessage(ctx, target, text.length)
@@ -2097,7 +2145,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             run.error(e.message ?: e.javaClass.simpleName)
             throw e
         } finally {
-            activeClient = null
+            if (activeClient === client) activeClient = null
         }
 
         if (speechCoordinator != null) {
