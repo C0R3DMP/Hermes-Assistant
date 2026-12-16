@@ -1006,6 +1006,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun claimListeningResume(turnId: Long): Boolean = voiceTurnResumeGate.onReplyFinished(turnId)
 
+    /**
+     * A14: a failed or aborted reply must release the pending pause of the
+     * current voice turn only when the resume policy still allows it now.
+     * The policy is evaluated at call time so an exception before the normal
+     * policy assignment cannot leave the pause stuck. This path never starts
+     * the microphone.
+     */
+    private fun claimPendingResumeOnFailure(turnId: Long): Boolean {
+        if (turnId != activeListeningTurnId) return false
+        val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
+        val policyAllowsResume = ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+            continuousVoiceLoop = settings.continuousVoiceLoop,
+            isMuted = _uiState.value.isVoiceMicMuted,
+            sessionOpen = voiceSession.isOpen,
+            isCurrentToken = voiceSession.isCurrent(sessionToken),
+            lastInputWasVoice = lastInputWasVoice,
+        )
+        return policyAllowsResume && claimListeningResume(turnId)
+    }
+
     private var lastInputWasVoice = false
     private var lastVoiceSubmissionText: String? = null
     private var lastVoiceSubmissionAtMs = 0L
@@ -1223,6 +1243,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     // completion path reopen the microphone.
                                     Log.d(TAG, "Silence while the assistant is busy: resume listening after the reply")
                                     _uiState.update { it.copy(isListening = false, error = null) }
+                                    if (voiceSession.isOpen) voiceSession.markProcessing()
                                     pausedForReply = true
                                 } else if (silenceDecision == VoiceTurnResumeGate.SilenceDecision.IGNORED) {
                                     // S6: a duplicate or stale silence report. End
@@ -1357,6 +1378,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun speakForTest(text: String, listeningTurnId: Long = activeListeningTurnId) {
         speak(text, listeningTurnId)
     }
+    internal fun setTtsManagerForTest(manager: TTSManager?) { ttsManager = manager }
+    internal fun beginListeningTurnForTest(): Long {
+        val turnId = voiceTurnResumeGate.beginTurn()
+        activeListeningTurnId = turnId
+        lastInputWasVoice = true
+        return turnId
+    }
+    internal fun pauseForReplyForTest(turnId: Long): Boolean =
+        voiceTurnResumeGate.onSilenceWhileBusy(turnId, keepLoop = true) ==
+            VoiceTurnResumeGate.SilenceDecision.PAUSE_FOR_REPLY
+    internal fun isPausedForReplyForTest(): Boolean = voiceTurnResumeGate.isPausedForReply()
+    internal fun isResumeClaimedForTest(): Boolean = voiceTurnResumeGate.isResumeClaimed()
+    internal fun claimListeningResumeForTest(turnId: Long): Boolean = claimListeningResume(turnId)
     fun setPendingNodeChatForTest(generation: Long, voiceTurnId: Long) {
         pendingNodeChat = PendingNodeChat(generation, voiceTurnId, System.currentTimeMillis())
     }
@@ -1478,6 +1512,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val requestId = nextSpeechRequestId()
         speakingJob = viewModelScope.launch {
             ignoreNextTtsStop = false
+            var policyAllowsResume = false
             try {
                 cancelSupersededSpeech(previousJob)
                 ensureCurrentSpeechRequest(requestId)
@@ -1506,14 +1541,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
                 val replyTurnId = listeningTurnId
-                if (success && ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                policyAllowsResume = ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                         continuousVoiceLoop = settings.continuousVoiceLoop,
                         isMuted = _uiState.value.isVoiceMicMuted,
                         sessionOpen = voiceSession.isOpen,
                         isCurrentToken = voiceSession.isCurrent(sessionToken),
                         lastInputWasVoice = lastInputWasVoice,
                     )
-                ) {
+                if (success && policyAllowsResume) {
                     // Explicit cleanup and wait briefly to avoid picking up TTS echo
                     speechManager.stopListening()
                     kotlinx.coroutines.delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
@@ -1535,7 +1570,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } else {
-                    // Conversation ended
+                    // Conversation ended. On a TTS failure, release the pending
+                    // pause (if any) so the gate is not left paused, but do not
+                    // reopen the microphone: not every TTS failure resumes.
+                    claimPendingResumeOnFailure(replyTurnId)
                     releaseWakeLock()
                     sendResumeBroadcast()
                 }
@@ -1554,7 +1592,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 _uiState.update { it.copy(isSpeaking = false, isPreparingSpeech = false) }
-                ttsManager?.stop()
+                runCatching { ttsManager?.stop() }
+                    .onFailure { Log.w(TAG, "TTS stop failed during error recovery", it) }
+                claimPendingResumeOnFailure(listeningTurnId)
                 releaseWakeLock()
                 sendResumeBroadcast()
             } finally {

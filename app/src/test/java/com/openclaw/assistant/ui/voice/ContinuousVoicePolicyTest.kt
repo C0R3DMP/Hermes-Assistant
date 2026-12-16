@@ -55,6 +55,32 @@ class ContinuousVoicePolicyTest {
     }
 
     @Test
+    fun muteAloneDeniesResumeAfterTtsWhenEveryOtherConditionPasses() {
+        val guard = VoiceSessionGuard()
+        val token = guard.open()
+
+        assertTrue(
+            ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                continuousVoiceLoop = true,
+                isMuted = false,
+                sessionOpen = guard.isOpen,
+                isCurrentToken = guard.isCurrent(token),
+                lastInputWasVoice = true,
+            ),
+        )
+        assertFalse(
+            "continuous loop, open session, current token and voice input are all true; only mute must deny resume",
+            ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                continuousVoiceLoop = true,
+                isMuted = true,
+                sessionOpen = guard.isOpen,
+                isCurrentToken = guard.isCurrent(token),
+                lastInputWasVoice = true,
+            ),
+        )
+    }
+
+    @Test
     fun doesNotResumeAfterTtsWhenGuardClosedOrTokenStale() {
         val guard = VoiceSessionGuard()
         val oldToken = guard.open()

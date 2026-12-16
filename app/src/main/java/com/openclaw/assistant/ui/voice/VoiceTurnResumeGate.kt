@@ -91,4 +91,7 @@ internal class VoiceTurnResumeGate {
 
     /** True while a capture ended and no resume was claimed yet. */
     fun isPausedForReply(): Boolean = synchronized(lock) { pausedForReply }
+
+    /** True after the current turn claimed its one resume. */
+    fun isResumeClaimed(): Boolean = synchronized(lock) { resumeClaimed }
 }

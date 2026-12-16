@@ -665,6 +665,7 @@ class OpenClawSession(
                                     // S6: the reply is still coming. Do not end the
                                     // loop and do not reopen the mic during TTS.
                                     Log.d(TAG, "Silence while AI is ${currentState.value}: keep the loop for the reply")
+                                    if (voiceSession.isOpen) voiceSession.markProcessing()
                                     pausedForReply = true
                                 } else if (silenceDecision == VoiceTurnResumeGate.SilenceDecision.IGNORED) {
                                     // S6: a duplicate or stale silence report. End
@@ -1360,6 +1361,16 @@ class OpenClawSession(
                         SessionForegroundService.stop(context)
                     }
                 } else {
+                    val policyAllowsResume = ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                            continuousVoiceLoop = settings.continuousVoiceLoop,
+                            isMuted = isVoiceMicMuted.value,
+                            sessionOpen = voiceSession.isOpen && !isUserDismissed,
+                            isCurrentToken = voiceSession.isCurrent(sessionToken),
+                            lastInputWasVoice = true,
+                        )
+                    if (policyAllowsResume) {
+                        claimListeningResume(replyTurnId)
+                    }
                     currentState.value = AssistantState.ERROR
                     errorMessage.value = context.getString(R.string.error_speech_general)
                 }
@@ -1374,6 +1385,16 @@ class OpenClawSession(
                 Log.e(TAG, "TTS speak error", e)
                 abandonAudioFocus()
                 releaseWakeLock()
+                val policyAllowsResume = ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                        isMuted = isVoiceMicMuted.value,
+                        sessionOpen = voiceSession.isOpen && !isUserDismissed,
+                        isCurrentToken = voiceSession.isCurrent(sessionToken),
+                        lastInputWasVoice = true,
+                    )
+                if (policyAllowsResume) {
+                    claimListeningResume(replyTurnId)
+                }
                 currentState.value = AssistantState.ERROR
                 errorMessage.value = context.getString(R.string.error_speech_general)
             }
