@@ -29,7 +29,10 @@ import java.util.Locale
  *  - a stale flow that closes after a newer start cannot release or clear the
  *    new recognizer.
  */
-class SpeechRecognizerManager(private val context: Context) {
+class SpeechRecognizerManager(
+    private val context: Context,
+    internal val coordinator: SpeechMicrophoneCoordinator = SpeechMicrophoneCoordinator.processDefault,
+) {
 
     data class RecognitionLanguageConfig(
         val isAuto: Boolean,
@@ -92,20 +95,32 @@ class SpeechRecognizerManager(private val context: Context) {
         }
     }
 
-    private val captureGuard = MicrophoneCapture()
+    private val captureGuard: MicrophoneCapture
+        get() = coordinator.captureGuard
 
     /**
      * Start, stop and release state. One independent lock object guards every
      * transition; a start can no longer race a stop on another thread.
      */
-    private val lifecycle = SpeechCaptureLifecycle()
+    private val lifecycle: SpeechCaptureLifecycle
+        get() = coordinator.lifecycle
 
     /**
      * S3: bounded wait for the main thread to finish a release. While a
      * release is still pending a new capture is refused, so an old and a new
      * recognizer never overlap.
      */
-    private val releaseGate = RecognizerReleaseGate()
+    private val releaseGate = coordinator.releaseGate
+
+    /**
+     * A3: per-instance ownership of the shared capture. A manager may only
+     * stop or destroy the capture it started; it must never take or release
+     * another manager's active capture.
+     */
+    private val ownedCaptureLock = Any()
+
+    @Volatile
+    private var ownedCapture: SpeechCaptureLifecycle.Capture? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -181,6 +196,7 @@ class SpeechRecognizerManager(private val context: Context) {
             close()
             return@callbackFlow
         }
+        synchronized(ownedCaptureLock) { ownedCapture = capture }
 
         val recognizer = withContext(Dispatchers.Main) { createRecognizer() }
         if (recognizer == null) {
@@ -388,7 +404,14 @@ class SpeechRecognizerManager(private val context: Context) {
      * so a queued callback can no longer emit a result.
      */
     fun stopListening() {
-        releaseCapture(lifecycle.take())
+        // A3: take only this manager's capture. Another manager that owns the
+        // microphone is left untouched.
+        val capture = synchronized(ownedCaptureLock) {
+            val current = ownedCapture
+            ownedCapture = null
+            current
+        }
+        releaseCapture(capture)
     }
 
     /** Alias of [stopListening]; kept for existing call sites. */
@@ -403,6 +426,9 @@ class SpeechRecognizerManager(private val context: Context) {
      * of the newer recognizer.
      */
     private fun releaseCapture(capture: SpeechCaptureLifecycle.Capture?) {
+        synchronized(ownedCaptureLock) {
+            if (ownedCapture === capture) ownedCapture = null
+        }
         // Finish the ownership guard first: late callbacks are rejected from
         // this moment. The destroy below does not depend on that result.
         (capture?.handle as? MicrophoneCapture.Handle)?.let { captureGuard.finish(it) }

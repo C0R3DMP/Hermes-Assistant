@@ -16,9 +16,9 @@ package com.openclaw.assistant.speech
  *
  * Pure Kotlin (no Android types), so every race is covered by JVM tests.
  */
-internal class SpeechCaptureLifecycle {
+class SpeechCaptureLifecycle {
 
-    internal class Capture internal constructor(
+    class Capture internal constructor(
         val id: Long,
         /** Opaque owner token, the [MicrophoneCapture.Handle] in production. */
         val handle: Any,

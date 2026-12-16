@@ -18,7 +18,7 @@ package com.openclaw.assistant.speech
  *
  * Pure Kotlin with an injectable clock, so every wait path is a JVM test.
  */
-internal class RecognizerReleaseGate(
+class RecognizerReleaseGate(
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     private val sliceMs: Long = SLICE_MS,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
