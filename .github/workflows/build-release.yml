@@ -2,6 +2,9 @@ name: Build APK and Create Release
 
 on:
   push:
+    branches:
+      - main
+      - stage1/android-stt-lifecycle
     tags:
       - 'v*'
   workflow_dispatch:
@@ -78,6 +81,9 @@ jobs:
             TAG_NAME="${{ github.ref_name }}"
           elif [ -n "${{ inputs.tag_name }}" ]; then
             TAG_NAME="${{ inputs.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/heads/* ]]; then
+            SAFE_BRANCH="${GITHUB_REF_NAME//\//-}"
+            TAG_NAME="v0.2.1-${SAFE_BRANCH}-${GITHUB_SHA::7}"
           else
             TAG_NAME="v0.0.0-manual-${GITHUB_SHA::7}"
           fi
