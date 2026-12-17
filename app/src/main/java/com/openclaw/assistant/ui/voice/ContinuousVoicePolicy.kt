@@ -8,8 +8,28 @@ package com.openclaw.assistant.ui.voice
  */
 object ContinuousVoicePolicy {
 
-    /** Short delay after TTS finishes before reopening the microphone to avoid echo. */
+    /** Short delay after TTS finishes before reopening the microphone to avoid echo on speakerphone. */
     const val TTS_RESUME_LISTEN_DELAY_MS = 350L
+
+    /** Faster handoff when audio is routed to a headset/Bluetooth device with negligible room echo. */
+    const val TTS_RESUME_LISTEN_DELAY_HEADSET_MS = 80L
+
+    fun resumeListenDelayMs(isHeadsetConnected: Boolean): Long =
+        if (isHeadsetConnected) TTS_RESUME_LISTEN_DELAY_HEADSET_MS else TTS_RESUME_LISTEN_DELAY_MS
+
+    /** Auto barge-in during TTS is only safe when a headset avoids speaker-to-mic echo. */
+    fun shouldAllowAutoBargeIn(
+        bargeInEnabled: Boolean,
+        isHeadsetConnected: Boolean,
+        continuousVoiceLoop: Boolean,
+        isMuted: Boolean,
+        sessionOpen: Boolean,
+    ): Boolean =
+        bargeInEnabled &&
+            isHeadsetConnected &&
+            continuousVoiceLoop &&
+            !isMuted &&
+            sessionOpen
 
     /** Mirrors [android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT]. */
     const val ERROR_SPEECH_TIMEOUT = 6

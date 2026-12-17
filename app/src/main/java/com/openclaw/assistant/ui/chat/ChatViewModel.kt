@@ -997,7 +997,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 ) {
                     viewModelScope.launch {
-                        delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+                        delay(ContinuousVoicePolicy.resumeListenDelayMs(com.openclaw.assistant.speech.AudioOutputDetector.isHeadsetConnected(getApplication())))
                         if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                                 continuousVoiceLoop = settings.continuousVoiceLoop,
                                 isMuted = _uiState.value.isVoiceMicMuted,
@@ -1029,7 +1029,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         ) {
             viewModelScope.launch {
-                delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+                delay(ContinuousVoicePolicy.resumeListenDelayMs(com.openclaw.assistant.speech.AudioOutputDetector.isHeadsetConnected(getApplication())))
                 if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                         continuousVoiceLoop = settings.continuousVoiceLoop,
                         isMuted = _uiState.value.isVoiceMicMuted,
@@ -1602,7 +1602,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (success && policyAllowsResume) {
                     // Explicit cleanup and wait briefly to avoid picking up TTS echo
                     speechManager.stopListening()
-                    kotlinx.coroutines.delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+                    kotlinx.coroutines.delay(ContinuousVoicePolicy.resumeListenDelayMs(com.openclaw.assistant.speech.AudioOutputDetector.isHeadsetConnected(getApplication())))
 
                     // Restart listening only if the guard and loop state still allow it
                     ensureCurrentSpeechRequest(requestId)

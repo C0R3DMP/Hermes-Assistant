@@ -1178,7 +1178,7 @@ class OpenClawSession(
             )
         ) {
             stopThinkingSound()
-            delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+            delay(ContinuousVoicePolicy.resumeListenDelayMs(com.openclaw.assistant.speech.AudioOutputDetector.isHeadsetConnected(context)))
             if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                     continuousVoiceLoop = settings.continuousVoiceLoop,
                     isMuted = isVoiceMicMuted.value,
@@ -1343,7 +1343,7 @@ class OpenClawSession(
                         )
                     ) {
                         Log.d(TAG, "TTS complete, continuous loop ON. Starting listening in 350ms")
-                        delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
+                        delay(ContinuousVoicePolicy.resumeListenDelayMs(com.openclaw.assistant.speech.AudioOutputDetector.isHeadsetConnected(context)))
                         if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                                 continuousVoiceLoop = settings.continuousVoiceLoop,
                                 isMuted = isVoiceMicMuted.value,
