@@ -52,8 +52,11 @@ class HermesApiServerClient(
     private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true },
 ) : AgentClient {
 
+    private val streamIdleTimeoutSeconds: Long =
+        effectiveStreamIdleTimeoutSeconds(config.streamIdleTimeoutSeconds)
+
     private val httpClient: OkHttpClient =
-        httpClient ?: defaultHttpClient(config.connectTimeoutSeconds)
+        httpClient ?: defaultHttpClient(config.connectTimeoutSeconds, config.streamIdleTimeoutSeconds)
 
     @Volatile private var currentCall: Call? = null
     @Volatile private var currentRunId: String? = null
@@ -323,7 +326,7 @@ class HermesApiServerClient(
         } catch (e: IOException) {
             when {
                 call.isCanceled() -> emit(AgentEvent.Error("Cancelled"))
-                e is java.net.SocketTimeoutException -> emit(AgentEvent.Error("Stream timed out after ${DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS}s without data from Hermes", e))
+                e is java.net.SocketTimeoutException -> emit(AgentEvent.Error("Stream timed out after ${streamIdleTimeoutSeconds}s without data from Hermes", e))
                 else -> emit(AgentEvent.Error(e.message ?: "I/O error", e))
             }
         } finally {
@@ -429,7 +432,7 @@ class HermesApiServerClient(
         } catch (e: IOException) {
             when {
                 eventsCall.isCanceled() -> emit(AgentEvent.Error("Cancelled"))
-                e is java.net.SocketTimeoutException -> emit(AgentEvent.Error("Stream timed out after ${DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS}s without data from Hermes", e))
+                e is java.net.SocketTimeoutException -> emit(AgentEvent.Error("Stream timed out after ${streamIdleTimeoutSeconds}s without data from Hermes", e))
                 else -> emit(AgentEvent.Error(e.message ?: "I/O error", e))
             }
         } finally {
@@ -564,10 +567,16 @@ class HermesApiServerClient(
 
         const val DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS = 90L
 
-        fun defaultHttpClient(connectTimeoutSeconds: Int? = null): OkHttpClient =
+        internal fun effectiveStreamIdleTimeoutSeconds(configuredSeconds: Int?): Long =
+            (configuredSeconds?.toLong() ?: DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS).coerceIn(15L, 600L)
+
+        fun defaultHttpClient(
+            connectTimeoutSeconds: Int? = null,
+            streamIdleTimeoutSeconds: Int? = null,
+        ): OkHttpClient =
             OkHttpClient.Builder()
                 .connectTimeout((connectTimeoutSeconds ?: 20).coerceIn(3, 120).toLong(), TimeUnit.SECONDS)
-                .readTimeout(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS, TimeUnit.SECONDS) // idle timeout between SSE reads
+                .readTimeout(effectiveStreamIdleTimeoutSeconds(streamIdleTimeoutSeconds), TimeUnit.SECONDS) // idle timeout between SSE reads
                 .writeTimeout(20, TimeUnit.SECONDS)
                 .build()
     }

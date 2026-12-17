@@ -255,4 +255,11 @@ class HermesApiServerClientHttpTest {
     @Test fun `default stream idle timeout is positive`() {
         assertTrue(HermesApiServerClient.DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS > 0L)
     }
+
+    @Test fun `stream idle timeout is configurable and clamped safely`() {
+        assertEquals(90L, HermesApiServerClient.effectiveStreamIdleTimeoutSeconds(null))
+        assertEquals(15L, HermesApiServerClient.effectiveStreamIdleTimeoutSeconds(1))
+        assertEquals(180L, HermesApiServerClient.effectiveStreamIdleTimeoutSeconds(180))
+        assertEquals(600L, HermesApiServerClient.effectiveStreamIdleTimeoutSeconds(9999))
+    }
 }

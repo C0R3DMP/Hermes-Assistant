@@ -122,7 +122,6 @@ class ChatActivity : ComponentActivity() {
 
     private val viewModel: ChatViewModel by viewModels()
     private lateinit var settings: SettingsRepository
-    private var sessionFgStartedByChat = false
     private lateinit var screenCaptureRequester: ScreenCaptureRequester
     private var hasResumedOnce = false
 
@@ -236,10 +235,7 @@ class ChatActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (sessionFgStartedByChat) {
-            SessionForegroundService.stop(this)
-            sessionFgStartedByChat = false
-        }
+        SessionForegroundService.stop(this, SessionForegroundService.OWNER_CHAT)
         viewModel.attachSpeechContext(this)
         (application as OpenClawApplication).nodeRuntime.screenRecorder.attachScreenCaptureRequester(screenCaptureRequester)
         // Pause hotword detection while this activity holds the mic.
@@ -264,17 +260,13 @@ class ChatActivity : ComponentActivity() {
             // Resume hotword detection now that the mic will be released.
             // setPackage is required to reach NodeForegroundService (RECEIVER_NOT_EXPORTED).
             sendBroadcast(Intent(HotwordService.ACTION_RESUME_HOTWORD).apply { setPackage(packageName) })
-        } else if (!sessionFgStartedByChat) {
-            SessionForegroundService.start(this)
-            sessionFgStartedByChat = true
+        } else {
+            SessionForegroundService.start(this, SessionForegroundService.OWNER_CHAT)
         }
     }
 
     override fun onDestroy() {
-        if (sessionFgStartedByChat) {
-            SessionForegroundService.stop(this)
-            sessionFgStartedByChat = false
-        }
+        SessionForegroundService.stop(this, SessionForegroundService.OWNER_CHAT)
         // The ViewModel can outlive this screen. Close the Voice Mode session
         // and release the microphone here, so the privacy indicator turns off
         // when the user leaves the chat.
