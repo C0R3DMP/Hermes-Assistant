@@ -67,6 +67,8 @@ object UpdateChecker {
             // Expected network errors (timeout, DNS failure, etc.) — not worth reporting to Crashlytics
             Log.w(TAG, "Update check failed: ${e.message}")
             return@withContext null
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.e(TAG, "Error checking for updates", e)
             if (BuildConfig.FIREBASE_ENABLED) {

@@ -110,6 +110,12 @@ object HermesTerminalClient {
                 delay(settleMs)
                 ws.close(1000, "prompt submitted")
                 Result.success(Unit)
+            } catch (t: kotlinx.coroutines.TimeoutCancellationException) {
+                socket.cancel()
+                Result.failure(t)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                socket.cancel()
+                throw ce
             } catch (t: Throwable) {
                 socket.cancel()
                 Result.failure(t)
@@ -148,6 +154,12 @@ object HermesTerminalClient {
                 delay(settleMs)
                 ws.close(1000, "command sent")
                 Result.success(Unit)
+            } catch (t: kotlinx.coroutines.TimeoutCancellationException) {
+                socket.cancel()
+                Result.failure(t)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                socket.cancel()
+                throw ce
             } catch (t: Throwable) {
                 socket.cancel()
                 Result.failure(t)

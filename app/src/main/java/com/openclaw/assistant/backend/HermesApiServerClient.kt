@@ -169,6 +169,8 @@ class HermesApiServerClient(
                 if (!resp.isSuccessful) return@withContext emptyList()
                 parseModelIds(resp.body?.string().orEmpty())
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             emptyList()
         }
