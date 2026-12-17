@@ -266,7 +266,7 @@ fun SettingsScreen(
     var openClawWakeSound by rememberSaveable { mutableStateOf(settings.openClawWakeSound) }
     var hermesWakeSound by rememberSaveable { mutableStateOf(settings.hermesWakeSound) }
     var wakeWordSensitivity by rememberSaveable { mutableStateOf(settings.wakeWordSensitivity) }
-    var speechSilenceTimeout by rememberSaveable { mutableStateOf(settings.speechSilenceTimeout.toFloat().coerceIn(5000f, 30000f)) }
+    var speechSilenceTimeout by rememberSaveable { mutableStateOf(settings.speechSilenceTimeout.toFloat().coerceIn(1500f, 30000f)) }
     var speechLanguage by rememberSaveable { mutableStateOf(settings.speechLanguage) }
     var appLanguage by rememberSaveable { mutableStateOf(settings.appLanguage) }
     var thinkingSoundEnabled by rememberSaveable { mutableStateOf(settings.thinkingSoundEnabled) }
@@ -1469,9 +1469,8 @@ fun SettingsScreen(
 
                     Slider(
                         value = speechSilenceTimeout,
-                        onValueChange = { speechSilenceTimeout = it },
-                        valueRange = 5000f..30000f,
-                        steps = 4,
+                        onValueChange = { speechSilenceTimeout = kotlin.math.round(it / 500f) * 500f },
+                        valueRange = 1500f..30000f,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
