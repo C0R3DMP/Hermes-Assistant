@@ -7,6 +7,10 @@ on:
       - stage1/android-stt-lifecycle
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - main
+      - stage1/android-stt-lifecycle
   workflow_dispatch:
     inputs:
       tag_name:
@@ -122,6 +126,7 @@ jobs:
         run: ./gradlew :app:assembleStandardDebug -PFIREBASE_ENABLED=false
 
       - name: Prepare Release APK asset
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           mkdir -p app/build/outputs/release-assets
@@ -140,6 +145,7 @@ jobs:
           ls -lah app/build/outputs/release-assets
 
       - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag_name }}
