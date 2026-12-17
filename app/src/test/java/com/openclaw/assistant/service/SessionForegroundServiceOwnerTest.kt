@@ -8,7 +8,7 @@ class SessionForegroundServiceOwnerTest {
 
     @Test
     fun `first acquire starts service and last release stops it`() {
-        val tracker = SessionForegroundService.OwnerTracker()
+        val tracker = SessionForegroundService.Companion.OwnerTracker()
         assertTrue(tracker.acquire(SessionForegroundService.OWNER_CHAT))
         assertFalse(tracker.acquire(SessionForegroundService.OWNER_CHAT))
         assertTrue(tracker.hasActive())
@@ -20,7 +20,7 @@ class SessionForegroundServiceOwnerTest {
 
     @Test
     fun `overlapping owners do not stop service prematurely`() {
-        val tracker = SessionForegroundService.OwnerTracker()
+        val tracker = SessionForegroundService.Companion.OwnerTracker()
         assertTrue(tracker.acquire(SessionForegroundService.OWNER_SESSION))
         assertFalse(tracker.acquire(SessionForegroundService.OWNER_CHAT))
 
@@ -33,7 +33,7 @@ class SessionForegroundServiceOwnerTest {
 
     @Test
     fun `clear resets active owners after system stop`() {
-        val tracker = SessionForegroundService.OwnerTracker()
+        val tracker = SessionForegroundService.Companion.OwnerTracker()
         tracker.acquire(SessionForegroundService.OWNER_CHAT)
         tracker.acquire(SessionForegroundService.OWNER_SESSION)
 
