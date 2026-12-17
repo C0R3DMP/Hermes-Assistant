@@ -317,7 +317,11 @@ class HermesApiServerClient(
                 emit(AgentEvent.Error("Stream ended unexpectedly before completion"))
             }
         } catch (e: IOException) {
-            if (call.isCanceled()) emit(AgentEvent.Error("Cancelled")) else emit(AgentEvent.Error(e.message ?: "I/O error", e))
+            when {
+                call.isCanceled() -> emit(AgentEvent.Error("Cancelled"))
+                e is java.net.SocketTimeoutException -> emit(AgentEvent.Error("Stream timed out after ${DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS}s without data from Hermes", e))
+                else -> emit(AgentEvent.Error(e.message ?: "I/O error", e))
+            }
         } finally {
             cancelOnJob?.dispose()
             if (currentCall === call) currentCall = null
@@ -404,8 +408,11 @@ class HermesApiServerClient(
                 emit(AgentEvent.Error("Stream ended unexpectedly before completion"))
             }
         } catch (e: IOException) {
-            if (eventsCall.isCanceled()) emit(AgentEvent.Error("Cancelled"))
-            else emit(AgentEvent.Error(e.message ?: "I/O error", e))
+            when {
+                eventsCall.isCanceled() -> emit(AgentEvent.Error("Cancelled"))
+                e is java.net.SocketTimeoutException -> emit(AgentEvent.Error("Stream timed out after ${DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS}s without data from Hermes", e))
+                else -> emit(AgentEvent.Error(e.message ?: "I/O error", e))
+            }
         } finally {
             eventsCancelOnJob?.dispose()
             if (currentCall === eventsCall) currentCall = null
@@ -536,10 +543,12 @@ class HermesApiServerClient(
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val EMPTY_JSON_BODY = "{}".toRequestBody("application/json".toMediaType())
 
+        const val DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS = 90L
+
         fun defaultHttpClient(connectTimeoutSeconds: Int? = null): OkHttpClient =
             OkHttpClient.Builder()
                 .connectTimeout((connectTimeoutSeconds ?: 20).coerceIn(3, 120).toLong(), TimeUnit.SECONDS)
-                .readTimeout(0, TimeUnit.SECONDS) // streaming
+                .readTimeout(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS, TimeUnit.SECONDS) // idle timeout between SSE reads
                 .writeTimeout(20, TimeUnit.SECONDS)
                 .build()
     }
