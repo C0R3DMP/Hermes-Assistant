@@ -309,11 +309,12 @@ class HermesApiServerClient(
                     val ev = parser.feed(line) ?: continue
                     when (val mapped = mapSseEvent(ev, collected)) {
                         is AgentEvent.Completed -> { emit(mapped); return@flow }
+                        is AgentEvent.Error -> { emit(mapped); return@flow }
                         null -> Unit
                         else -> emit(mapped)
                     }
                 }
-                emit(AgentEvent.Completed(collected.toString()))
+                emit(AgentEvent.Error("Stream ended unexpectedly before completion"))
             }
         } catch (e: IOException) {
             if (call.isCanceled()) emit(AgentEvent.Error("Cancelled")) else emit(AgentEvent.Error(e.message ?: "I/O error", e))
@@ -395,11 +396,12 @@ class HermesApiServerClient(
                     val mapped = mapSseEvent(ev, collected, runIdHint = runId)
                     when (mapped) {
                         is AgentEvent.Completed -> { emit(mapped); return@flow }
+                        is AgentEvent.Error -> { emit(mapped); return@flow }
                         null -> Unit
                         else -> emit(mapped)
                     }
                 }
-                emit(AgentEvent.Completed(collected.toString(), runId))
+                emit(AgentEvent.Error("Stream ended unexpectedly before completion"))
             }
         } catch (e: IOException) {
             if (eventsCall.isCanceled()) emit(AgentEvent.Error("Cancelled"))

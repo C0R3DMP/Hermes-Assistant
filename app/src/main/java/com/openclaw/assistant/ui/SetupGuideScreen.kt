@@ -781,7 +781,7 @@ private fun AgentVoiceUnifiedPairingContent(configuredBackendCount: Int) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(stringResource(R.string.av_pairing_card_step1), style = MaterialTheme.typography.bodyMedium, color = OnboardingTextPrimary)
-                CommandBlock("curl -fsSL https://raw.githubusercontent.com/yuga-hashimoto/openclaw-assistant/main/integrations/agentvoice-pair/install.sh | bash")
+                CommandBlock("curl -fsSL https://raw.githubusercontent.com/C0R3DMP/Hermes-Assistant/main/integrations/agentvoice-pair/install.sh | bash")
                 Text(stringResource(R.string.av_pairing_card_step2), style = MaterialTheme.typography.bodyMedium, color = OnboardingTextPrimary)
                 CommandBlock("agentvoice-pair")
                 Text(stringResource(R.string.av_pairing_card_step3), style = MaterialTheme.typography.bodyMedium, color = OnboardingTextPrimary)
@@ -1736,7 +1736,7 @@ private fun CommandBlock(command: String) {
     ) {
         val displayCommand = remember(command) {
             command.replace(
-                "https://raw.githubusercontent.com/yuga-hashimoto/openclaw-assistant/main/",
+                "https://raw.githubusercontent.com/C0R3DMP/Hermes-Assistant/main/",
                 "https://raw.githubusercontent.com/.../"
             )
         }

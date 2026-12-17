@@ -626,7 +626,11 @@ class HotwordService : Service(), VoskRecognitionListener {
                 }
 
                 detectedTarget?.let { target ->
-                    Log.e(TAG, "Hotword detected! Text: $text")
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "Hotword detected! Text: $text")
+                    } else {
+                        Log.i(TAG, "Hotword detected")
+                    }
                     debugLog("DETECTED: \"$text\" -> ${target.target} conf=${"%.2f".format(maxConfidence)}")
                     onHotwordDetected(target)
                 }

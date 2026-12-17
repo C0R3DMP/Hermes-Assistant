@@ -100,6 +100,8 @@ class VoiceCuePlayer(context: Context) {
             // MODE_STATIC plays the written buffer once, then stops.
             val durationMs = (samples.size * 1000L) / SAMPLE_RATE
             Thread.sleep(durationMs + 40L)
+        } catch (_: InterruptedException) {
+            // Normal cancellation via stop()
         } catch (e: Exception) {
             Log.w(TAG, "Cue playback failed: ${e.message}")
         } finally {
