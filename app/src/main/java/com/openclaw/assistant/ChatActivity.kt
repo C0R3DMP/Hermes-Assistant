@@ -739,6 +739,26 @@ fun ChatScreen(
             voiceModeOpen = false
         }
     }
+    // Keep the screen on while Voice Mode is active so the display does not
+    // time out mid-conversation. Released immediately on close or dispose.
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(hostView, uiState.voiceModeActive) {
+        var ctx = hostView.context
+        while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+            ctx = ctx.baseContext
+        }
+        val window = (ctx as? android.app.Activity)?.window
+        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val alreadyOn = window != null && (window.attributes.flags and flag) != 0
+        if (uiState.voiceModeActive && window != null && !alreadyOn) {
+            window.addFlags(flag)
+        }
+        onDispose {
+            if (uiState.voiceModeActive && window != null && !alreadyOn) {
+                window.clearFlags(flag)
+            }
+        }
+    }
     if (voiceModeOpen) {
         VoiceModeOverlay(
             phase = voicePhase,
