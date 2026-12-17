@@ -57,6 +57,7 @@ class HermesApiServerClient(
 
     @Volatile private var currentCall: Call? = null
     @Volatile private var currentRunId: String? = null
+    private val runGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     /**
      * Resolves the effective base URL: prefers the racer-selected winner from
@@ -201,6 +202,7 @@ class HermesApiServerClient(
     }.flowOn(Dispatchers.IO)
 
     override suspend fun stopCurrentRun(): Boolean {
+        runGeneration.incrementAndGet()
         val call = currentCall
         val cancelled = call?.also { it.cancel() } != null
         val runId = currentRunId
@@ -334,6 +336,7 @@ class HermesApiServerClient(
         messages: List<AgentMessage>,
         options: AgentSendOptions,
     ): Flow<AgentEvent> = flow {
+        val myGeneration = runGeneration.incrementAndGet()
         val selectedBaseUrl = resolveBaseUrl()
         val createBody = buildRunsRequestBody(messages, options.sessionId).toRequestBody(JSON_MEDIA)
 
@@ -374,6 +377,20 @@ class HermesApiServerClient(
             return@flow
         }
         if (runId == null) return@flow
+        if (runGeneration.get() != myGeneration) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val req = authed(
+                        Request.Builder()
+                            .url(HermesUrl.runStopUrl(selectedBaseUrl, runId))
+                            .post(EMPTY_JSON_BODY),
+                    ).build()
+                    httpClient.newCall(req).execute().close()
+                } catch (_: Exception) { /* best-effort */ }
+            }
+            emit(AgentEvent.Error("Cancelled"))
+            return@flow
+        }
 
         currentRunId = runId
         emit(AgentEvent.Started(runId))

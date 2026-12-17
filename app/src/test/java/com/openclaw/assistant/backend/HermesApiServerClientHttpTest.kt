@@ -213,4 +213,46 @@ class HermesApiServerClientHttpTest {
         assertEquals(false, result)
         assertEquals(0, server.requestCount)
     }
+
+    @Test fun `truncated streaming chat completions emits error instead of completed`() = runBlocking {
+        val sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\r\n\r\n"
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(sse),
+        )
+        val events = client().sendMessage(
+            listOf(AgentMessage.user("hi")),
+            AgentSendOptions(stream = true),
+        ).toList()
+
+        assertTrue(events.none { it is AgentEvent.Completed })
+        assertTrue(events.any { it is AgentEvent.Error })
+    }
+
+    @Test fun `truncated runs api stream emits error instead of completed`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(202)
+                .setBody("""{"run_id":"run_trunc","status":"started"}"""),
+        )
+        val eventsBody = "data: {\"event\":\"message.delta\",\"run_id\":\"run_trunc\",\"delta\":\"Hi\"}\r\n\r\n"
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(eventsBody),
+        )
+
+        val events = client(useRunsApi = true).sendMessage(
+            listOf(AgentMessage.user("hello")),
+            AgentSendOptions(stream = true),
+        ).toList()
+
+        assertTrue(events.none { it is AgentEvent.Completed })
+        assertTrue(events.any { it is AgentEvent.Error })
+    }
+
+    @Test fun `default stream idle timeout is positive`() {
+        assertTrue(HermesApiServerClient.DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS > 0L)
+    }
 }

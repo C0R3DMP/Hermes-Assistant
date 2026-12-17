@@ -493,23 +493,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // TTSManager will be initialized from Activity
     private var ttsManager: TTSManager? = null
+    private var initializedTtsType: String? = null
 
     /**
-     * Initialize TTSManager from Activity
+     * Initialize TTSManager from Activity, reusing it across recreation
+     * unless the configured ttsType changed.
      */
     fun initializeTTS() {
-        if (ttsManager != null) {
-            Log.d(TAG, "initializeTTS skipped: reusing existing TTSManager")
+        val desiredType = settings.ttsType
+        if (ttsManager != null && initializedTtsType == desiredType) {
+            Log.d(TAG, "initializeTTS skipped: reusing existing TTSManager (ttsType=$desiredType)")
             return
         }
-        Log.d(TAG, "initializeTTS called (ttsType=${settings.ttsType})")
+        Log.d(TAG, "initializeTTS called (ttsType=$desiredType, prev=$initializedTtsType)")
+        if (ttsManager != null) {
+            runCatching { ttsManager?.shutdown() }
+            ttsManager = null
+            initializedTtsType = null
+        }
         try {
             ttsManager = TTSManager(getApplication())
             val initialized = ttsManager?.initializeCurrentProvider() ?: false
+            initializedTtsType = desiredType
             Log.d(TAG, "TTS initialized: $initialized, ready=${ttsManager?.isReady()}, error=${ttsManager?.getErrorMessage()}")
         } catch (e: Exception) {
             Log.e(TAG, "initializeTTS failed", e)
             ttsManager = null
+            initializedTtsType = null
         }
     }
 
@@ -1996,6 +2006,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sendResumeBroadcast()
         runCatching { ttsManager?.shutdown() }
         ttsManager = null
+        initializedTtsType = null
     }
 
     private fun sendPauseBroadcast() {

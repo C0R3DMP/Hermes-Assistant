@@ -74,6 +74,9 @@ jobs:
             echo "has_signing=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Run unit tests
+        run: ./gradlew :app:testStandardDebugUnitTest -PFIREBASE_ENABLED=false
+
       - name: Resolve Release metadata
         id: release_meta
         run: |
