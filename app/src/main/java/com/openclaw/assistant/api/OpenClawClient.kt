@@ -178,6 +178,8 @@ class OpenClawClient() {
                          return@withContext Result.failure(IOException("HTTP ${response.code}"))
                     }
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 // Fallthrough to POST on error (some servers reject HEAD)
             }

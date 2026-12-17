@@ -29,8 +29,35 @@ class SessionForegroundService : Service() {
         private const val TAG = "SessionFgService"
         private const val NOTIFICATION_ID = 1002
         private const val CHANNEL_ID = "session_channel"
+        const val OWNER_SESSION = "session"
+        const val OWNER_CHAT = "chat"
 
-        fun start(context: Context) {
+        internal val owners = OwnerTracker()
+
+        internal class OwnerTracker {
+            private val active = mutableSetOf<String>()
+
+            @Synchronized
+            fun acquire(owner: String): Boolean = active.add(owner) && active.size == 1
+
+            @Synchronized
+            fun release(owner: String): Boolean {
+                if (!active.remove(owner)) return false
+                return active.isEmpty()
+            }
+
+            @Synchronized
+            fun clear() {
+                active.clear()
+            }
+
+            @Synchronized
+            fun hasActive(): Boolean = active.isNotEmpty()
+        }
+
+        fun start(context: Context, owner: String = OWNER_SESSION) {
+            val shouldStart = owners.acquire(owner)
+            if (!shouldStart) return
             val intent = Intent(context, SessionForegroundService::class.java)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -40,17 +67,22 @@ class SessionForegroundService : Service() {
                 }
             } catch (e: IllegalStateException) {
                 Log.e(TAG, "Background execution limits prevented starting SessionForegroundService: ${e.message}", e)
+                owners.release(owner)
                 context.stopService(intent)
             } catch (e: SecurityException) {
                 Log.e(TAG, "Security limits prevented starting SessionForegroundService: ${e.message}", e)
+                owners.release(owner)
                 context.stopService(intent)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start SessionForegroundService: ${e.message}", e)
+                owners.release(owner)
             }
         }
 
-        fun stop(context: Context) {
-            context.stopService(Intent(context, SessionForegroundService::class.java))
+        fun stop(context: Context, owner: String = OWNER_SESSION) {
+            if (owners.release(owner)) {
+                context.stopService(Intent(context, SessionForegroundService::class.java))
+            }
         }
     }
 
@@ -82,6 +114,7 @@ class SessionForegroundService : Service() {
             // Attempting to fall back to an unrestricted type like dataSync for a microphone
             // service violates Play Store policy. Handle gracefully by stopping.
             Log.w(TAG, "startForeground(microphone) failed: ${e.message}")
+            owners.clear()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -91,6 +124,7 @@ class SessionForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        owners.clear()
         releaseWakeLock()
         Log.d(TAG, "Session foreground service stopped")
         super.onDestroy()

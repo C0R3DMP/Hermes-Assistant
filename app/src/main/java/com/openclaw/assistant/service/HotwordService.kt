@@ -81,6 +81,8 @@ class HotwordService : Service(), VoskRecognitionListener {
     private var speechService: SpeechService? = null
     
     private lateinit var settings: SettingsRepository
+    private var previousExceptionHandler: Thread.UncaughtExceptionHandler? = null
+    private var installedExceptionHandler: Thread.UncaughtExceptionHandler? = null
 
     @Volatile private var isListeningForCommand = false
     @Volatile private var isSessionActive = false
@@ -139,7 +141,8 @@ class HotwordService : Service(), VoskRecognitionListener {
 
         // Safety net: catch uncaught Vosk thread crashes to prevent app-wide crash
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        previousExceptionHandler = previousHandler
+        val handler = Thread.UncaughtExceptionHandler { thread, throwable ->
             val isVoskCrash = throwable.stackTrace.any {
                 it.className.startsWith("org.vosk")
             }
@@ -176,6 +179,8 @@ class HotwordService : Service(), VoskRecognitionListener {
                 previousHandler?.uncaughtException(thread, throwable)
             }
         }
+        installedExceptionHandler = handler
+        Thread.setDefaultUncaughtExceptionHandler(handler)
 
         settings = SettingsRepository.getInstance(this)
 
@@ -243,6 +248,13 @@ class HotwordService : Service(), VoskRecognitionListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (installedExceptionHandler != null &&
+            Thread.getDefaultUncaughtExceptionHandler() === installedExceptionHandler
+        ) {
+            Thread.setDefaultUncaughtExceptionHandler(previousExceptionHandler)
+        }
+        installedExceptionHandler = null
+        previousExceptionHandler = null
         cancelWatchdog()
         try {
             unregisterReceiver(controlReceiver)
@@ -614,7 +626,11 @@ class HotwordService : Service(), VoskRecognitionListener {
                 }
 
                 detectedTarget?.let { target ->
-                    Log.e(TAG, "Hotword detected! Text: $text")
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "Hotword detected! Text: $text")
+                    } else {
+                        Log.i(TAG, "Hotword detected")
+                    }
                     debugLog("DETECTED: \"$text\" -> ${target.target} conf=${"%.2f".format(maxConfidence)}")
                     onHotwordDetected(target)
                 }

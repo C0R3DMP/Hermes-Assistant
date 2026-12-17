@@ -31,8 +31,10 @@ class VoiceCuePlayer(context: Context) {
     private val executor = Executors.newSingleThreadExecutor()
     private val generation = AtomicInteger(0)
 
+    // Owned exclusively by the playback thread; stop() interrupts it instead
+    // of releasing the AudioTrack from a second thread.
     @Volatile
-    private var track: AudioTrack? = null
+    private var playThread: Thread? = null
 
     @Volatile
     private var focusRequest: AudioFocusRequest? = null
@@ -63,6 +65,7 @@ class VoiceCuePlayer(context: Context) {
         val bytes = pcm16(samples)
         if (bytes.isEmpty()) return
 
+        playThread = Thread.currentThread()
         requestFocus()
         var localTrack: AudioTrack? = null
         try {
@@ -90,7 +93,6 @@ class VoiceCuePlayer(context: Context) {
                 .setBufferSizeInBytes(maxOf(bytes.size, minBuffer))
                 .build()
 
-            track = localTrack
             if (requestedGeneration != generation.get()) return
             localTrack.write(bytes, 0, bytes.size)
             localTrack.play()
@@ -98,6 +100,8 @@ class VoiceCuePlayer(context: Context) {
             // MODE_STATIC plays the written buffer once, then stops.
             val durationMs = (samples.size * 1000L) / SAMPLE_RATE
             Thread.sleep(durationMs + 40L)
+        } catch (_: InterruptedException) {
+            // Normal cancellation via stop()
         } catch (e: Exception) {
             Log.w(TAG, "Cue playback failed: ${e.message}")
         } finally {
@@ -106,7 +110,8 @@ class VoiceCuePlayer(context: Context) {
                 localTrack?.flush()
                 localTrack?.release()
             }
-            if (track === localTrack) track = null
+            if (playThread === Thread.currentThread()) playThread = null
+            Thread.interrupted() // clear any stop() interrupt before the next queued cue
             abandonFocus()
         }
     }
@@ -114,16 +119,7 @@ class VoiceCuePlayer(context: Context) {
     /** Stops any cue that is still audible. */
     fun stop() {
         generation.incrementAndGet()
-        val current = track
-        track = null
-        if (current != null) {
-            runCatching {
-                if (current.playState == AudioTrack.PLAYSTATE_PLAYING) current.pause()
-                current.flush()
-                current.release()
-            }
-        }
-        abandonFocus()
+        playThread?.interrupt()
     }
 
     fun release() {

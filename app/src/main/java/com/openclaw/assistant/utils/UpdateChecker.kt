@@ -24,14 +24,16 @@ data class GithubRelease(
 
 object UpdateChecker {
     private const val TAG = "UpdateChecker"
-    private const val GITHUB_API_URL = "https://api.github.com/repos/yuga-hashimoto/openclaw-assistant/releases/latest"
-    
+    // Include pre-releases so branch builds published by CI are visible.
+    private const val GITHUB_API_URL = "https://api.github.com/repos/C0R3DMP/Hermes-Assistant/releases?per_page=1"
+    private val TRAILING_SHA = Regex("g?([0-9a-f]{7,40})$", RegexOption.IGNORE_CASE)
+
     // Use a short timeout for update checks so it doesn't block startup long
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .build()
-        
+
     private val gson = Gson()
 
     suspend fun checkUpdate(currentVersion: String): UpdateInfo? = withContext(Dispatchers.IO) {
@@ -48,14 +50,11 @@ object UpdateChecker {
                 }
 
                 val responseBody = response.body?.string() ?: return@withContext null
-                val release = gson.fromJson(responseBody, GithubRelease::class.java)
+                val release = gson.fromJson(responseBody, Array<GithubRelease>::class.java)?.firstOrNull()
+                    ?: return@withContext null
 
                 val latestVersion = release.tagName.removePrefix("v")
                 val current = currentVersion.removePrefix("v")
-
-                // Simple string comparison for versions (assuming semantic versioning format like 1.2.3)
-                // In a more complex scenario, a proper semver parser should be used.
-                // For now, if string is different and latest doesn't contain debug/test, we flag an update.
                 val hasUpdate = isNewerVersion(current, latestVersion)
 
                 return@withContext UpdateInfo(
@@ -68,6 +67,8 @@ object UpdateChecker {
             // Expected network errors (timeout, DNS failure, etc.) — not worth reporting to Crashlytics
             Log.w(TAG, "Update check failed: ${e.message}")
             return@withContext null
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.e(TAG, "Error checking for updates", e)
             if (BuildConfig.FIREBASE_ENABLED) {
@@ -76,15 +77,22 @@ object UpdateChecker {
             return@withContext null
         }
     }
-    
-    private fun isNewerVersion(current: String, latest: String): Boolean {
-        // Handle cases like "1.1.1-debug" or "test" natively returned from Gradle
+
+    internal fun isNewerVersion(current: String, latest: String): Boolean {
+        val currentSha = extractCommitSha(current)
+        val latestSha = extractCommitSha(latest)
+        if (currentSha != null && latestSha != null) {
+            return !currentSha.equals(latestSha, ignoreCase = true)
+        }
+
         if (current.contains("-debug") || current.contains("test")) return false
-        
-        try {
-            val currentParts = current.split(".").map { it.toIntOrNull() ?: 0 }
-            val latestParts = latest.split(".").map { it.toIntOrNull() ?: 0 }
-            
+
+        val currentCore = current.substringBefore("-")
+        val latestCore = latest.substringBefore("-")
+        return try {
+            val currentParts = currentCore.split(".").map { it.toIntOrNull() ?: 0 }
+            val latestParts = latestCore.split(".").map { it.toIntOrNull() ?: 0 }
+
             val maxLength = maxOf(currentParts.size, latestParts.size)
             for (i in 0 until maxLength) {
                 val c = currentParts.getOrElse(i) { 0 }
@@ -92,10 +100,14 @@ object UpdateChecker {
                 if (l > c) return true
                 if (l < c) return false
             }
-            return false
-        } catch (e: Exception) {
-            // Fallback to simple string inequality if parsing fails
-            return current != latest
+            false
+        } catch (_: Exception) {
+            current != latest
         }
+    }
+
+    private fun extractCommitSha(version: String): String? {
+        val clean = version.removeSuffix("-dirty")
+        return TRAILING_SHA.find(clean)?.groupValues?.get(1)
     }
 }

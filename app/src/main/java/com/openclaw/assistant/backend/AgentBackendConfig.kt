@@ -22,6 +22,8 @@ data class AgentBackendConfig(
     val useStreaming: Boolean = true,
     /** TCP connect timeout in seconds. Null uses the client default (20s). */
     val connectTimeoutSeconds: Int? = null,
+    /** Idle read timeout between SSE chunks in seconds. Null uses the client default (90s). */
+    val streamIdleTimeoutSeconds: Int? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     /**

@@ -52,11 +52,15 @@ class HermesApiServerClient(
     private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true },
 ) : AgentClient {
 
+    private val streamIdleTimeoutSeconds: Long =
+        effectiveStreamIdleTimeoutSeconds(config.streamIdleTimeoutSeconds)
+
     private val httpClient: OkHttpClient =
-        httpClient ?: defaultHttpClient(config.connectTimeoutSeconds)
+        httpClient ?: defaultHttpClient(config.connectTimeoutSeconds, config.streamIdleTimeoutSeconds)
 
     @Volatile private var currentCall: Call? = null
     @Volatile private var currentRunId: String? = null
+    private val runGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     /**
      * Resolves the effective base URL: prefers the racer-selected winner from
@@ -169,6 +173,8 @@ class HermesApiServerClient(
                 if (!resp.isSuccessful) return@withContext emptyList()
                 parseModelIds(resp.body?.string().orEmpty())
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             emptyList()
         }
@@ -199,7 +205,9 @@ class HermesApiServerClient(
     }.flowOn(Dispatchers.IO)
 
     override suspend fun stopCurrentRun(): Boolean {
-        val cancelled = currentCall?.also { it.cancel() } != null
+        runGeneration.incrementAndGet()
+        val call = currentCall
+        val cancelled = call?.also { it.cancel() } != null
         val runId = currentRunId
         if (runId != null) {
             withContext(Dispatchers.IO) {
@@ -213,8 +221,8 @@ class HermesApiServerClient(
                 } catch (_: Exception) { /* best-effort */ }
             }
         }
-        currentCall = null
-        currentRunId = null
+        if (currentCall === call) currentCall = null
+        if (currentRunId == runId) currentRunId = null
         return cancelled
     }
 
@@ -308,17 +316,22 @@ class HermesApiServerClient(
                     val ev = parser.feed(line) ?: continue
                     when (val mapped = mapSseEvent(ev, collected)) {
                         is AgentEvent.Completed -> { emit(mapped); return@flow }
+                        is AgentEvent.Error -> { emit(mapped); return@flow }
                         null -> Unit
                         else -> emit(mapped)
                     }
                 }
-                emit(AgentEvent.Completed(collected.toString()))
+                emit(AgentEvent.Error("Stream ended unexpectedly before completion"))
             }
         } catch (e: IOException) {
-            if (call.isCanceled()) emit(AgentEvent.Error("Cancelled")) else emit(AgentEvent.Error(e.message ?: "I/O error", e))
+            when {
+                call.isCanceled() -> emit(AgentEvent.Error("Cancelled"))
+                e is java.net.SocketTimeoutException -> emit(AgentEvent.Error("Stream timed out after ${streamIdleTimeoutSeconds}s without data from Hermes", e))
+                else -> emit(AgentEvent.Error(e.message ?: "I/O error", e))
+            }
         } finally {
             cancelOnJob?.dispose()
-            currentCall = null
+            if (currentCall === call) currentCall = null
         }
     }
 
@@ -326,6 +339,7 @@ class HermesApiServerClient(
         messages: List<AgentMessage>,
         options: AgentSendOptions,
     ): Flow<AgentEvent> = flow {
+        val myGeneration = runGeneration.incrementAndGet()
         val selectedBaseUrl = resolveBaseUrl()
         val createBody = buildRunsRequestBody(messages, options.sessionId).toRequestBody(JSON_MEDIA)
 
@@ -357,7 +371,7 @@ class HermesApiServerClient(
             }
         } finally {
             createCancelOnJob?.dispose()
-            currentCall = null
+            if (currentCall === createCall) currentCall = null
         }
 
         if (runsUnsupported) {
@@ -366,6 +380,20 @@ class HermesApiServerClient(
             return@flow
         }
         if (runId == null) return@flow
+        if (runGeneration.get() != myGeneration) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val req = authed(
+                        Request.Builder()
+                            .url(HermesUrl.runStopUrl(selectedBaseUrl, runId))
+                            .post(EMPTY_JSON_BODY),
+                    ).build()
+                    httpClient.newCall(req).execute().close()
+                } catch (_: Exception) { /* best-effort */ }
+            }
+            emit(AgentEvent.Error("Cancelled"))
+            return@flow
+        }
 
         currentRunId = runId
         emit(AgentEvent.Started(runId))
@@ -394,19 +422,23 @@ class HermesApiServerClient(
                     val mapped = mapSseEvent(ev, collected, runIdHint = runId)
                     when (mapped) {
                         is AgentEvent.Completed -> { emit(mapped); return@flow }
+                        is AgentEvent.Error -> { emit(mapped); return@flow }
                         null -> Unit
                         else -> emit(mapped)
                     }
                 }
-                emit(AgentEvent.Completed(collected.toString(), runId))
+                emit(AgentEvent.Error("Stream ended unexpectedly before completion"))
             }
         } catch (e: IOException) {
-            if (eventsCall.isCanceled()) emit(AgentEvent.Error("Cancelled"))
-            else emit(AgentEvent.Error(e.message ?: "I/O error", e))
+            when {
+                eventsCall.isCanceled() -> emit(AgentEvent.Error("Cancelled"))
+                e is java.net.SocketTimeoutException -> emit(AgentEvent.Error("Stream timed out after ${streamIdleTimeoutSeconds}s without data from Hermes", e))
+                else -> emit(AgentEvent.Error(e.message ?: "I/O error", e))
+            }
         } finally {
             eventsCancelOnJob?.dispose()
-            currentCall = null
-            currentRunId = null
+            if (currentCall === eventsCall) currentCall = null
+            if (currentRunId == runId) currentRunId = null
         }
     }
 
@@ -533,10 +565,18 @@ class HermesApiServerClient(
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val EMPTY_JSON_BODY = "{}".toRequestBody("application/json".toMediaType())
 
-        fun defaultHttpClient(connectTimeoutSeconds: Int? = null): OkHttpClient =
+        const val DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS = 90L
+
+        internal fun effectiveStreamIdleTimeoutSeconds(configuredSeconds: Int?): Long =
+            (configuredSeconds?.toLong() ?: DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS).coerceIn(15L, 600L)
+
+        fun defaultHttpClient(
+            connectTimeoutSeconds: Int? = null,
+            streamIdleTimeoutSeconds: Int? = null,
+        ): OkHttpClient =
             OkHttpClient.Builder()
                 .connectTimeout((connectTimeoutSeconds ?: 20).coerceIn(3, 120).toLong(), TimeUnit.SECONDS)
-                .readTimeout(0, TimeUnit.SECONDS) // streaming
+                .readTimeout(effectiveStreamIdleTimeoutSeconds(streamIdleTimeoutSeconds), TimeUnit.SECONDS) // idle timeout between SSE reads
                 .writeTimeout(20, TimeUnit.SECONDS)
                 .build()
     }

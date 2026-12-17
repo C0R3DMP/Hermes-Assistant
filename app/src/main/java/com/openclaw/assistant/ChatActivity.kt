@@ -101,6 +101,7 @@ import android.content.ContentResolver
 
 import com.openclaw.assistant.data.SettingsRepository
 import com.openclaw.assistant.service.HotwordService
+import com.openclaw.assistant.service.SessionForegroundService
 import com.openclaw.assistant.ui.GatewayTrustDialog
 import com.openclaw.assistant.ui.backend.ChatBackendTarget
 import com.openclaw.assistant.ui.voice.QuickActionCatalog
@@ -234,6 +235,7 @@ class ChatActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        SessionForegroundService.stop(this, SessionForegroundService.OWNER_CHAT)
         viewModel.attachSpeechContext(this)
         (application as OpenClawApplication).nodeRuntime.screenRecorder.attachScreenCaptureRequester(screenCaptureRequester)
         // Pause hotword detection while this activity holds the mic.
@@ -258,10 +260,13 @@ class ChatActivity : ComponentActivity() {
             // Resume hotword detection now that the mic will be released.
             // setPackage is required to reach NodeForegroundService (RECEIVER_NOT_EXPORTED).
             sendBroadcast(Intent(HotwordService.ACTION_RESUME_HOTWORD).apply { setPackage(packageName) })
+        } else {
+            SessionForegroundService.start(this, SessionForegroundService.OWNER_CHAT)
         }
     }
 
     override fun onDestroy() {
+        SessionForegroundService.stop(this, SessionForegroundService.OWNER_CHAT)
         // The ViewModel can outlive this screen. Close the Voice Mode session
         // and release the microphone here, so the privacy indicator turns off
         // when the user leaves the chat.
@@ -737,6 +742,26 @@ fun ChatScreen(
         if (voiceModeOpen && !uiState.voiceModeActive) {
             kotlinx.coroutines.delay(260L)
             voiceModeOpen = false
+        }
+    }
+    // Keep the screen on while Voice Mode is active so the display does not
+    // time out mid-conversation. Released immediately on close or dispose.
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(hostView, uiState.voiceModeActive) {
+        var ctx = hostView.context
+        while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+            ctx = ctx.baseContext
+        }
+        val window = (ctx as? android.app.Activity)?.window
+        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val alreadyOn = window != null && (window.attributes.flags and flag) != 0
+        if (uiState.voiceModeActive && window != null && !alreadyOn) {
+            window.addFlags(flag)
+        }
+        onDispose {
+            if (uiState.voiceModeActive && window != null && !alreadyOn) {
+                window.clearFlags(flag)
+            }
         }
     }
     if (voiceModeOpen) {

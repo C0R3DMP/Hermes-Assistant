@@ -240,3 +240,29 @@ visible in the status bar.
 
 If a badge stays on, run `adb shell dumpsys media.audio_flinger | grep -i record`
 and check which client still records, then attach the logcat output.
+
+## 9. Stage 1 — STT lifecycle fixes (S1–S7)
+
+Status: **NOT RUN on a real device.** The JVM tests prove capture ownership,
+exactly-once release, the silence policy and the watchdog default. Only a phone
+can prove microphone ownership, TTS output, the privacy indicator and the wake
+word.
+
+| ID | Test | Steps | Expected | Result |
+| --- | --- | --- | --- | --- |
+| S1-1 | Concurrent start and stop | Open and close Voice Mode quickly five times. | No crash, one badge, no "refusing to start" loop. | |
+| S1-2 | Stale capture release | Start, stop, start again during the first stop. | The new capture keeps the microphone; the old one does not close it. | |
+| S1-3 | Exactly-once release | Stop the same capture with X, back and the scrim in turn. | No double release; the badge goes off once. | |
+| S1-4 | Silence while THINKING | Ask a long question, stay silent while the reply is generated. | The reply still speaks and the microphone reopens after TTS. | |
+| S1-5 | Watchdog default | Ask a question, then leave the phone locked and silent. | Listening ends after 120 s, as before. | |
+| S1-6 | No microphone during TTS | Let a long reply play without speaking. | The privacy badge stays off while TTS speaks. | |
+| S1-7 | Silence, then reply end | Stay silent while a long reply is generated. | The reply speaks, then the microphone opens exactly once. | |
+| S1-8 | Reply end, then silence | Let the reply finish, then stay silent for one more turn. | One capture opens; no second capture opens from the late silence report. | |
+| S1-9 | Blocked main thread | Not reproducible by hand; covered by the JVM tests of `RecognizerReleaseGate`. | No new capture starts while a release is still pending. | |
+
+### S7 watchdog scope
+
+The listening watchdog (`voiceListenWatchdogMs`, default 120 s) is an
+**internal preference**. No screen shows or changes it, so this build always
+uses the default. It is not a user-facing setting, and no UI was added in this
+follow-up.

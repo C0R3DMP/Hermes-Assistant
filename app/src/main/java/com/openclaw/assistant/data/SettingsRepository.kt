@@ -198,6 +198,30 @@ class SettingsRepository(context: Context) {
                 .apply()
         }
 
+    /**
+     * Watchdog for one listening turn of the continuous voice loop (S7).
+     *
+     * The recognizer can report no result at all. After this time the voice
+     * session stops waiting. 120 seconds is the default, so behaviour does not
+     * change for an install that never sets this value.
+     *
+     * This is an internal preference, not a user-facing setting: no screen
+     * reads or writes it. Values below
+     * [com.openclaw.assistant.speech.VoiceListenWatchdog.MIN_MS] are replaced
+     * by the default on write and on read.
+     */
+    var voiceListenWatchdogMs: Long
+        get() = prefs.getLong(
+            KEY_VOICE_LISTEN_WATCHDOG_MS,
+            com.openclaw.assistant.speech.VoiceListenWatchdog.DEFAULT_MS,
+        )
+        set(value) = prefs.edit()
+            .putLong(
+                KEY_VOICE_LISTEN_WATCHDOG_MS,
+                com.openclaw.assistant.speech.VoiceListenWatchdog.effective(value),
+            )
+            .apply()
+
     // Resume Latest Session
     var resumeLatestSession: Boolean
         get() = prefs.getBoolean(KEY_RESUME_LATEST_SESSION, false)
@@ -285,9 +309,9 @@ class SettingsRepository(context: Context) {
         get() = prefs.getInt(KEY_GATEWAY_PORT, 18789)
         set(value) = prefs.edit().putInt(KEY_GATEWAY_PORT, value).apply()
 
-    // Speech recognition silence timeout in ms (default 5000ms)
+    // Speech recognition silence timeout in ms (default 2500ms)
     var speechSilenceTimeout: Long
-        get() = prefs.getLong(KEY_SPEECH_SILENCE_TIMEOUT, 5000L)
+        get() = prefs.getLong(KEY_SPEECH_SILENCE_TIMEOUT, 2500L)
         set(value) = prefs.edit().putLong(KEY_SPEECH_SILENCE_TIMEOUT, value).apply()
 
     // Speech recognition language (BCP-47 tag, empty = system default)
@@ -434,6 +458,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
         private const val KEY_SPEECH_LANGUAGE = "speech_language"
         private const val KEY_CONTINUOUS_VOICE_LOOP = "continuous_voice_loop"
+        private const val KEY_VOICE_LISTEN_WATCHDOG_MS = "voice_listen_watchdog_ms"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_HAS_COMPLETED_SETUP = "has_completed_setup"
         

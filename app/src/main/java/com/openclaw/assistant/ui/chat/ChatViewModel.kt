@@ -32,12 +32,13 @@ import com.openclaw.assistant.ui.voice.ContinuousVoicePolicy
 import com.openclaw.assistant.ui.voice.LocalFastPathOutcome
 import com.openclaw.assistant.ui.voice.LocalVoiceIntentDispatcher
 import com.openclaw.assistant.ui.voice.VoiceSessionGuard
+import com.openclaw.assistant.ui.voice.VoiceTurnResumeGate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -159,7 +160,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // Set when user sends a message in nodeChat mode; cleared after TTS is triggered.
     // Avoids race condition between pendingRunCount→0 and chatMessages emitting.
-    private var pendingNodeChatTts = false
+    // Per-request ownership: a generation counter plus the originating voice turn id,
+    // so overlapping requests cannot overwrite one another's pending state.
+    private data class PendingNodeChat(val generation: Long, val voiceTurnId: Long, val startedAtMs: Long)
+    private var pendingNodeChat: PendingNodeChat? = null
+    private var nodeChatGenerationCounter: Long = 0L
     
     // Sync current session with Settings if needed, or just let UI drive it?
     // Let's load the last one if available, or create new.
@@ -241,13 +246,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(messages = uiMessages)
                     }
                     // Trigger TTS when a new assistant message arrives after user sent a message
-                    if (uiMessages.size > previousCount && pendingNodeChatTts) {
+                    val pending = pendingNodeChat
+                    if (uiMessages.size > previousCount && pending != null) {
                         val lastMessage = uiMessages.lastOrNull()
                         if (lastMessage != null && !lastMessage.isUser) {
-                            pendingNodeChatTts = false
-                            stopThinkingSound()
-                            _uiState.update { it.copy(isThinking = false) }
-                            afterResponseReceived(lastMessage.text)
+                            val responseGeneration = pending.generation
+                            val responseTurnId = pending.voiceTurnId
+                            // Invalidate this pending request immediately so a later
+                            // arrival cannot reuse it.
+                            pendingNodeChat = null
+                            // Ownership validation: reject stale/overwritten requests
+                            // before any side effect (TTS, state, timers, sounds).
+                            val stale = responseGeneration != nodeChatGenerationCounter ||
+                                (responseTurnId != 0L && responseTurnId != activeListeningTurnId)
+                            if (!stale) {
+                                stopThinkingSound()
+                                _uiState.update { it.copy(isThinking = false) }
+                                afterResponseReceived(lastMessage.text, voiceTurnId = responseTurnId)
+                            }
                         }
                     }
                     previousCount = uiMessages.size
@@ -267,7 +283,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         // pendingNodeChatTts is managed by chatMessages.collect.
                         stopThinkingSound()
                         _uiState.update { it.copy(isThinking = false) }
-                    } else if (pendingNodeChatTts) {
+                    } else if (pendingNodeChat != null) {
                         // Still waiting for response: set thinking
                         _uiState.update { it.copy(isThinking = true) }
                     }
@@ -477,19 +493,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // TTSManager will be initialized from Activity
     private var ttsManager: TTSManager? = null
+    private var initializedTtsType: String? = null
 
     /**
-     * Initialize TTSManager from Activity
+     * Initialize TTSManager from Activity, reusing it across recreation
+     * unless the configured ttsType changed.
      */
     fun initializeTTS() {
-        Log.d(TAG, "initializeTTS called (ttsType=${settings.ttsType})")
+        val desiredType = settings.ttsType
+        if (ttsManager != null && initializedTtsType == desiredType) {
+            Log.d(TAG, "initializeTTS skipped: reusing existing TTSManager (ttsType=$desiredType)")
+            return
+        }
+        Log.d(TAG, "initializeTTS called (ttsType=$desiredType, prev=$initializedTtsType)")
+        if (ttsManager != null) {
+            runCatching { ttsManager?.shutdown() }
+            ttsManager = null
+            initializedTtsType = null
+        }
         try {
             ttsManager = TTSManager(getApplication())
             val initialized = ttsManager?.initializeCurrentProvider() ?: false
+            initializedTtsType = desiredType
             Log.d(TAG, "TTS initialized: $initialized, ready=${ttsManager?.isReady()}, error=${ttsManager?.getErrorMessage()}")
         } catch (e: Exception) {
             Log.e(TAG, "initializeTTS failed", e)
             ttsManager = null
+            initializedTtsType = null
         }
     }
 
@@ -557,6 +587,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // A voice message belongs to the open Voice Mode session. Its token
         // makes late speech from this reply invalid after the screen closes.
         val fromVoiceMode = voiceSession.isOpen && lastInputWasVoice
+        // Capture the listening turn that owns this request now. The response
+        // may arrive after another turn starts, so it must not re-read the
+        // mutable activeListeningTurnId later.
+        val requestVoiceTurnId = if (fromVoiceMode) activeListeningTurnId else 0L
         activeVoiceToken = if (fromVoiceMode) voiceSession.beginRequest(fromVoiceMode = true) else {
             voiceSession.beginRequest(fromVoiceMode = false)
             null
@@ -567,7 +601,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Anything that is not a clear command goes down the normal LLM path.
         if (lastInputWasVoice && _uiState.value.attachments.isEmpty()) {
             val app = getApplication<Application>()
-            val dispatcher = buildLocalVoiceFastPath(app)
+            val dispatcher = buildLocalVoiceFastPath(app, requestVoiceTurnId)
             viewModelScope.launch {
                 _uiState.update { it.copy(isLocalFastPathRunning = true) }
                 try {
@@ -583,7 +617,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        sendToBackend(text)
+        sendToBackend(text, requestVoiceTurnId)
     }
 
     /**
@@ -609,10 +643,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun sendQuickAction(utterance: String) {
         if (utterance.isBlank()) return
         val app = getApplication<Application>()
+        val fromVoiceMode = voiceSession.isOpen && lastInputWasVoice
+        val requestVoiceTurnId = if (fromVoiceMode) activeListeningTurnId else 0L
         viewModelScope.launch {
             _uiState.update { it.copy(isLocalFastPathRunning = true, error = null) }
             try {
-                buildLocalVoiceFastPath(app).handle(utterance)
+                buildLocalVoiceFastPath(app, requestVoiceTurnId).handle(utterance)
             } finally {
                 _uiState.update { it.copy(isLocalFastPathRunning = false) }
             }
@@ -638,7 +674,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * [afterResponseReceived] so VoiceSessionGuard, the continuous voice loop and
      * the speech provider behave exactly like a backend reply.
      */
-    private fun buildLocalVoiceFastPath(app: Application): LocalVoiceIntentDispatcher {
+    private fun buildLocalVoiceFastPath(app: Application, voiceTurnId: Long = 0L): LocalVoiceIntentDispatcher {
         val registry = com.openclaw.assistant.bridge.BridgeRegistry()
         val config = com.openclaw.assistant.bridge.MobileBridgeConfig.getInstance(app)
         return LocalVoiceIntentDispatcher(
@@ -666,16 +702,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         ),
                     )
                 }
-                afterResponseReceived(reply)
+                afterResponseReceived(reply, voiceTurnId = voiceTurnId)
             },
-            fallbackToLlm = { utterance -> sendToBackend(utterance) },
+            fallbackToLlm = { utterance -> sendToBackend(utterance, voiceTurnId) },
         )
     }
 
     private fun currentChatSessionId(): String =
         _currentSessionId.value ?: settings.sessionId.ifBlank { "agentvoice-chat" }
 
-    private fun sendToBackend(text: String) {
+    private fun sendToBackend(text: String, voiceTurnId: Long = 0L) {
+        if (isCleared) return
         if (shouldUseNodeChatForCurrentTarget()) {
             // Check gateway health before sending; if not ready, show a clear error
             // instead of letting the message silently fail inside ChatController.
@@ -688,7 +725,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             val attachmentsToProcess = _uiState.value.attachments
             _uiState.update { it.copy(error = null, attachments = emptyList(), isThinking = true) }
-            pendingNodeChatTts = true
+            // Invalidate any older pending voice response before starting this one.
+            val oldPending = pendingNodeChat
+            if (oldPending != null && oldPending.voiceTurnId != 0L) {
+                runCatching { nodeRuntime.abortChat() }
+            }
+            nodeChatGenerationCounter++
+            pendingNodeChat = PendingNodeChat(
+                generation = nodeChatGenerationCounter,
+                voiceTurnId = voiceTurnId,
+                startedAtMs = System.currentTimeMillis(),
+            )
             startThinkingSound()
             scheduleInitialFillerPhrase()
             startWaitPhraseTimer() // Gateway 経由送信の待ちフレーズタイマー開始
@@ -711,7 +758,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         modelName = resolveSelectedOpenClawModel(),
                     )
                 } catch (e: Exception) {
-                    pendingNodeChatTts = false
+                    if (e is CancellationException) throw e
+                    pendingNodeChat = null
                     cancelInitialFillerPhrase()
                     cancelWaitPhraseTimer()
                     stopThinkingSound()
@@ -733,13 +781,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 if (useNodeChat) {
-                    sendViaSelectedBackendInline(sessionId, text, httpAttachments)
+                    sendViaSelectedBackendInline(sessionId, text, httpAttachments, voiceTurnId)
                     return@launch
                 }
                 // The user turn is persisted inside sendViaHttp before any
                 // network call so every backend path keeps history.
-                sendViaHttp(sessionId, text, httpAttachments)
+                sendViaHttp(sessionId, text, httpAttachments, voiceTurnId)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 cancelInitialFillerPhrase()
                 cancelWaitPhraseTimer()
                 stopThinkingSound()
@@ -752,7 +801,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sessionId: String,
         text: String,
         attachments: List<PendingFileAttachment>,
+        voiceTurnId: Long = 0L,
     ) {
+        if (isCleared) return
         if (attachments.isNotEmpty()) {
             throw IllegalStateException("Attachments are only supported with OpenClaw chat in this build.")
         }
@@ -767,19 +818,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             chatRepository.addMessage(sessionId, legacy, isUser = false)
             legacy
         }
+        if (isCleared) return
         stopThinkingSound()
         _uiState.update { state -> state.copy(isThinking = false) }
-        afterResponseReceived(backendText, alreadySpoken = consumeStreamedSpeechFlag())
+        afterResponseReceived(backendText, alreadySpoken = consumeStreamedSpeechFlag(), voiceTurnId = voiceTurnId)
     }
 
-    private fun sendViaHttp(sessionId: String, text: String, attachments: List<PendingFileAttachment> = emptyList()) {
+    private fun sendViaHttp(sessionId: String, text: String, attachments: List<PendingFileAttachment> = emptyList(), voiceTurnId: Long = 0L) {
+        if (isCleared) return
         val httpUrl = settings.getChatCompletionsUrl()
         val authToken = settings.authToken.takeIf { it.isNotBlank() }
         val effectiveAgentId = getEffectiveAgentId()
 
-        chatRepository.applicationScope.launch {
-            activeChatJob = currentCoroutineContext()[Job]
+        // Cancel any prior in-flight request before starting a new one so
+        // overlapping sends cannot orphan an earlier job or its server run.
+        val priorJob = activeChatJob
+        val priorClient = activeClient
+        priorJob?.cancel()
+        if (activeChatJob === priorJob) activeChatJob = null
+        if (priorClient != null && activeClient === priorClient) {
+            activeClient = null
+            chatRepository.applicationScope.launch { runCatching { priorClient.stopCurrentRun() } }
+        }
+
+        val job = chatRepository.applicationScope.launch {
+            var invocationClient: AgentClient? = null
             try {
+                if (isCleared) return@launch
                 // Persist the user turn before the network call so no backend
                 // path loses conversation history.
                 chatRepository.addMessage(sessionId, text, isUser = true)
@@ -792,10 +857,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     target.type != BackendType.OPENCLAW_GATEWAY &&
                     attachments.isEmpty()
                 ) {
-                    val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId)
+                    val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId) { client ->
+                        invocationClient = client
+                    }
+                    if (isCleared) return@launch
                     stopThinkingSound()
                     _uiState.update { it.copy(isThinking = false) }
-                    afterResponseReceived(streamed, alreadySpoken = consumeStreamedSpeechFlag())
+                    afterResponseReceived(streamed, alreadySpoken = consumeStreamedSpeechFlag(), voiceTurnId = voiceTurnId)
                     return@launch
                 }
 
@@ -807,9 +875,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (backendText != null) {
                     chatRepository.addMessage(sessionId, backendText, isUser = false)
                     viewModelScope.launch {
+                        if (isCleared) return@launch
                         stopThinkingSound()
                         _uiState.update { it.copy(isThinking = false) }
-                        afterResponseReceived(backendText)
+                        afterResponseReceived(backendText, voiceTurnId = voiceTurnId)
                     }
                     return@launch
                 }
@@ -830,13 +899,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         chatRepository.addMessage(sessionId, responseText, isUser = false)
 
                         viewModelScope.launch {
+                            if (isCleared) return@launch
                             stopThinkingSound()
                             _uiState.update { it.copy(isThinking = false) }
-                            afterResponseReceived(responseText)
+                            afterResponseReceived(responseText, voiceTurnId = voiceTurnId)
                         }
                     },
                     onFailure = { error ->
                         viewModelScope.launch {
+                            if (isCleared) return@launch
                             cancelInitialFillerPhrase()
                             stopThinkingSound()
                             _uiState.update { it.copy(isThinking = false, error = error.message) }
@@ -845,21 +916,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             } catch (e: CancellationException) {
                 // User cancelled: keep whatever already arrived, no error banner.
-                cancelInitialFillerPhrase()
-                cancelWaitPhraseTimer()
-                stopThinkingSound()
-                _uiState.update { it.copy(isThinking = false) }
+                if (!isCleared) {
+                    cancelInitialFillerPhrase()
+                    cancelWaitPhraseTimer()
+                    stopThinkingSound()
+                    _uiState.update { it.copy(isThinking = false) }
+                }
             } catch (e: Exception) {
                 viewModelScope.launch {
+                    if (isCleared) return@launch
                     cancelInitialFillerPhrase()
                     stopThinkingSound()
                     _uiState.update { it.copy(isThinking = false, error = e.message) }
                 }
             } finally {
-                activeChatJob = null
-                activeClient = null
+                val currentJob = currentCoroutineContext()[Job]
+                if (activeChatJob === currentJob) activeChatJob = null
+                val ic = invocationClient
+                if (ic != null && activeClient === ic) activeClient = null
             }
         }
+        activeChatJob = job
     }
 
     /**
@@ -872,22 +949,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         activeChatJob?.cancel()
         activeChatJob = null
         activeClient = null
-        pendingNodeChatTts = false
+        pendingNodeChat = null
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
         stopThinkingSound()
         _uiState.update { it.copy(isThinking = false) }
         if (client != null) {
-            viewModelScope.launch { runCatching { client.stopCurrentRun() } }
+            if (isCleared) {
+                chatRepository.applicationScope.launch { runCatching { client.stopCurrentRun() } }
+            } else {
+                viewModelScope.launch { runCatching { client.stopCurrentRun() } }
+            }
         }
     }
 
-    private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false) {
+    private fun afterResponseReceived(responseText: String, alreadySpoken: Boolean = false, voiceTurnId: Long = 0L) {
+        // A cleared ViewModel must not speak, listen or update its state.
+        if (isCleared) return
+        // Ownership validation: reject stale voice responses before any side effect.
+        if (voiceTurnId != 0L && voiceTurnId != activeListeningTurnId) {
+            Log.d(TAG, "Ignoring stale voice response (turnId=$voiceTurnId, active=$activeListeningTurnId)")
+            return
+        }
         voiceSession.endRequest()
+        val replyTurnId = voiceTurnId
         if (!voiceSession.canSpeak(activeVoiceToken)) {
             // The Voice Mode session that asked for this reply is closed.
             // Keep the text, but do not speak it and do not listen again.
-            pendingNodeChatTts = false
+            pendingNodeChat = null
             releaseWakeLock()
             sendResumeBroadcast()
             return
@@ -915,7 +1004,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 sessionOpen = voiceSession.isOpen,
                                 isCurrentToken = voiceSession.isCurrent(sessionToken),
                                 lastInputWasVoice = lastInputWasVoice,
-                            )
+                            ) && claimListeningResume(replyTurnId)
                         ) {
                             startListeningInternal(
                                 initialDelayMs = 0L,
@@ -929,7 +1018,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     sendResumeBroadcast()
                 }
             } else {
-                speak(responseText)
+                speak(responseText, replyTurnId)
             }
         } else if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                 continuousVoiceLoop = settings.continuousVoiceLoop,
@@ -947,7 +1036,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         sessionOpen = voiceSession.isOpen,
                         isCurrentToken = voiceSession.isCurrent(sessionToken),
                         lastInputWasVoice = lastInputWasVoice,
-                    )
+                    ) && claimListeningResume(replyTurnId)
                 ) {
                     startListeningInternal(
                         initialDelayMs = 0L,
@@ -957,6 +1046,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    /**
+     * S6: this turn claims its one listening resume. True only for the first
+     * reply end of the turn, so a repeated TTS completion opens no second
+     * capture. The microphone is only opened after the reply finished, so the
+     * existing barge-in policy is unchanged.
+     */
+    private fun claimListeningResume(turnId: Long): Boolean = voiceTurnResumeGate.onReplyFinished(turnId)
+
+    /**
+     * A14: a failed or aborted reply must release the pending pause of the
+     * current voice turn only when the resume policy still allows it now.
+     * The policy is evaluated at call time so an exception before the normal
+     * policy assignment cannot leave the pause stuck. This path never starts
+     * the microphone.
+     */
+    private fun claimPendingResumeOnFailure(turnId: Long): Boolean {
+        if (turnId != activeListeningTurnId) return false
+        val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
+        val policyAllowsResume = ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+            continuousVoiceLoop = settings.continuousVoiceLoop,
+            isMuted = _uiState.value.isVoiceMicMuted,
+            sessionOpen = voiceSession.isOpen,
+            isCurrentToken = voiceSession.isCurrent(sessionToken),
+            lastInputWasVoice = lastInputWasVoice,
+        )
+        return policyAllowsResume && claimListeningResume(turnId)
     }
 
     private var lastInputWasVoice = false
@@ -983,12 +1100,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var streamingSpeechRequestId = 0L
     private var lastReplySpokenByStream = false
     private var listeningJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * S6: one owner for the listening resume of a hands-free turn, so a silence
+     * report and the end of the reply cannot resume the microphone twice or
+     * not at all. See [VoiceTurnResumeGate].
+     */
+    private val voiceTurnResumeGate = VoiceTurnResumeGate()
+    @Volatile private var activeListeningTurnId: Long = 0L
+
     /** Language the recognizer detected for the last utterance, used as a TTS hint. */
     @Volatile private var detectedInputLanguage: String? = null
 
     /** Chat request currently in flight, used by [cancelActiveRequest]. */
-    private var activeChatJob: Job? = null
+    @Volatile private var activeChatJob: Job? = null
     @Volatile private var activeClient: AgentClient? = null
+    @Volatile private var isCleared = false
 
     fun attachSpeechContext(context: Context) {
         speechManager.attachForegroundContext(context)
@@ -1044,9 +1171,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         speechManager.stopListening()
 
         val startedForVoiceSession = requireOpenSession && voiceSession.isOpen
+        // S6: open the listening turn synchronously so invalidation of older
+        // pending responses happens before any coroutine is scheduled.
+        val turnId = voiceTurnResumeGate.beginTurn()
+        activeListeningTurnId = turnId
+        // Invalidate older pending node-chat voice responses so they cannot
+        // trigger TTS or mutate the new turn's state.
+        pendingNodeChat = null
         listeningJob = viewModelScope.launch {
             val startTime = System.currentTimeMillis()
             var hasActuallySpoken = false
+            // S6: set when a silence error arrives while the assistant is
+            // still busy. The microphone stays closed until the reply finishes.
+            var pausedForReply = false
 
             // Play listening cue before opening the mic so it does not trigger STT in Loop mode
             if (lastInputWasVoice) {
@@ -1059,7 +1196,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             var effectiveLanguage: String? = settings.speechLanguage.ifEmpty { null }
 
             try {
-                while (isActive && !hasActuallySpoken) {
+                while (isActive && !hasActuallySpoken && !pausedForReply) {
                     // A closed Voice Mode session stops the loop before a new
                     // recognizer is created.
                     if (startedForVoiceSession && !voiceSession.isOpen) break
@@ -1126,6 +1263,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     result.code == 12 /* ERROR_LANGUAGE_NOT_SUPPORTED */ ||
                                     result.code == 13 /* ERROR_LANGUAGE_UNAVAILABLE */
 
+                                // S6: ask the one owner of this turn what this
+                                // silence report means. The policy answer is the
+                                // existing one; the gate adds the turn identity
+                                // and the exactly-once resume.
+                                val silenceDecision = voiceTurnResumeGate.onSilenceWhileBusy(
+                                    turnId = turnId,
+                                    keepLoop = ContinuousVoicePolicy.shouldKeepContinuousLoopAfterSilence(
+                                        errorCode = result.code,
+                                        continuousVoiceLoop = settings.continuousVoiceLoop,
+                                        isMuted = _uiState.value.isVoiceMicMuted,
+                                        sessionOpen = voiceSession.isOpen,
+                                        assistantBusy = _uiState.value.isThinking || _uiState.value.isSpeaking,
+                                    ),
+                                )
+
                                 if (isLanguageUnsupported && effectiveLanguage != null) {
                                     Log.w(TAG, "Speech language '$effectiveLanguage' unsupported, falling back to system default")
                                     effectiveLanguage = null
@@ -1136,6 +1288,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     _uiState.update { it.copy(isListening = false, partialText = "") }
                                     speechManager.destroy()
                                     delay(500)
+                                } else if (silenceDecision == VoiceTurnResumeGate.SilenceDecision.PAUSE_FOR_REPLY) {
+                                    // S6: the assistant is still thinking. End this
+                                    // capture, keep the session, and let the TTS
+                                    // completion path reopen the microphone.
+                                    Log.d(TAG, "Silence while the assistant is busy: resume listening after the reply")
+                                    _uiState.update { it.copy(isListening = false, error = null) }
+                                    if (voiceSession.isOpen) voiceSession.markProcessing()
+                                    pausedForReply = true
+                                } else if (silenceDecision == VoiceTurnResumeGate.SilenceDecision.IGNORED) {
+                                    // S6: a duplicate or stale silence report. End
+                                    // this capture and open nothing while the
+                                    // assistant is busy.
+                                    Log.d(TAG, "Duplicate or stale silence report, keeping the microphone closed")
+                                    _uiState.update { it.copy(isListening = false, error = null) }
+                                    pausedForReply = true
                                 } else if (ContinuousVoicePolicy.isGracefulSilenceTimeout(
                                         errorCode = result.code,
                                         continuousVoiceLoop = settings.continuousVoiceLoop,
@@ -1253,6 +1420,37 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Current Voice Mode session state, for the screen and for tests. */
     fun voiceSessionState(): VoiceSessionGuard.State = voiceSession.state
 
+    /** Test/inspection hooks for response-ownership verification. */
+    fun setActiveListeningTurnIdForTest(turnId: Long) { activeListeningTurnId = turnId }
+    fun getActiveListeningTurnIdForTest(): Long = activeListeningTurnId
+    fun afterResponseReceivedForTest(responseText: String, alreadySpoken: Boolean = false, voiceTurnId: Long = 0L) {
+        afterResponseReceived(responseText, alreadySpoken, voiceTurnId)
+    }
+    fun speakForTest(text: String, listeningTurnId: Long = activeListeningTurnId) {
+        speak(text, listeningTurnId)
+    }
+    internal fun setTtsManagerForTest(manager: TTSManager?) { ttsManager = manager }
+    internal fun beginListeningTurnForTest(): Long {
+        val turnId = voiceTurnResumeGate.beginTurn()
+        activeListeningTurnId = turnId
+        lastInputWasVoice = true
+        return turnId
+    }
+    internal fun pauseForReplyForTest(turnId: Long): Boolean =
+        voiceTurnResumeGate.onSilenceWhileBusy(turnId, keepLoop = true) ==
+            VoiceTurnResumeGate.SilenceDecision.PAUSE_FOR_REPLY
+    internal fun isPausedForReplyForTest(): Boolean = voiceTurnResumeGate.isPausedForReply()
+    internal fun isResumeClaimedForTest(): Boolean = voiceTurnResumeGate.isResumeClaimed()
+    internal fun claimListeningResumeForTest(turnId: Long): Boolean = claimListeningResume(turnId)
+    fun setPendingNodeChatForTest(generation: Long, voiceTurnId: Long) {
+        pendingNodeChat = PendingNodeChat(generation, voiceTurnId, System.currentTimeMillis())
+    }
+    fun getPendingNodeChatGenerationForTest(): Long = pendingNodeChat?.generation ?: 0L
+    fun getPendingNodeChatVoiceTurnIdForTest(): Long = pendingNodeChat?.voiceTurnId ?: 0L
+    fun clearPendingNodeChatForTest() { pendingNodeChat = null }
+    fun getNodeChatGenerationCounterForTest(): Long = nodeChatGenerationCounter
+    fun setNodeChatGenerationCounterForTest(value: Long) { nodeChatGenerationCounter = value }
+
     /** Called by the chat screen when Voice Mode opens or closes. */
     fun setContinuousVoiceLoop(enabled: Boolean) {
         settings.continuousVoiceLoop = enabled
@@ -1321,8 +1519,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         // Cancel only a request that this Voice Mode session started.
         if (closeResult.cancelVoiceRequest) {
-            if (pendingNodeChatTts) {
-                pendingNodeChatTts = false
+            if (pendingNodeChat != null) {
+                pendingNodeChat = null
                 nodeRuntime.abortChat()
             }
             cancelActiveRequest()
@@ -1354,12 +1552,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         cancelAndAwaitSpeechReplacement(previousJob, stopPlayback = { ttsManager?.stop() })
     }
 
-    private fun speak(text: String) {
+    private fun speak(text: String, listeningTurnId: Long = activeListeningTurnId) {
+        // Reject stale responses before any TTS init/playback.
+        if (listeningTurnId != 0L && listeningTurnId != activeListeningTurnId) {
+            Log.d(TAG, "Ignoring stale speak (turnId=$listeningTurnId, active=$activeListeningTurnId)")
+            return
+        }
         val cleanText = com.openclaw.assistant.speech.TTSUtils.stripMarkdownForSpeech(text)
         val previousJob = speakingJob
         val requestId = nextSpeechRequestId()
         speakingJob = viewModelScope.launch {
             ignoreNextTtsStop = false
+            var policyAllowsResume = false
             try {
                 cancelSupersededSpeech(previousJob)
                 ensureCurrentSpeechRequest(requestId)
@@ -1387,14 +1591,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val sessionToken = activeVoiceToken ?: voiceSession.currentToken()
-                if (success && ContinuousVoicePolicy.shouldResumeListeningAfterTts(
+                val replyTurnId = listeningTurnId
+                policyAllowsResume = ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                         continuousVoiceLoop = settings.continuousVoiceLoop,
                         isMuted = _uiState.value.isVoiceMicMuted,
                         sessionOpen = voiceSession.isOpen,
                         isCurrentToken = voiceSession.isCurrent(sessionToken),
                         lastInputWasVoice = lastInputWasVoice,
                     )
-                ) {
+                if (success && policyAllowsResume) {
                     // Explicit cleanup and wait briefly to avoid picking up TTS echo
                     speechManager.stopListening()
                     kotlinx.coroutines.delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
@@ -1407,7 +1612,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             sessionOpen = voiceSession.isOpen,
                             isCurrentToken = voiceSession.isCurrent(sessionToken),
                             lastInputWasVoice = lastInputWasVoice,
-                        )
+                        ) && claimListeningResume(replyTurnId)
                     ) {
                         startListeningInternal(
                             initialDelayMs = 0L,
@@ -1416,7 +1621,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } else {
-                    // Conversation ended
+                    // Conversation ended. On a TTS failure, release the pending
+                    // pause (if any) so the gate is not left paused, but do not
+                    // reopen the microphone: not every TTS failure resumes.
+                    claimPendingResumeOnFailure(replyTurnId)
                     releaseWakeLock()
                     sendResumeBroadcast()
                 }
@@ -1435,7 +1643,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 _uiState.update { it.copy(isSpeaking = false, isPreparingSpeech = false) }
-                ttsManager?.stop()
+                runCatching { ttsManager?.stop() }
+                    .onFailure { Log.w(TAG, "TTS stop failed during error recovery", it) }
+                claimPendingResumeOnFailure(listeningTurnId)
                 releaseWakeLock()
                 sendResumeBroadcast()
             } finally {
@@ -1778,6 +1988,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        isCleared = true
+        cancelActiveRequest()
         super.onCleared()
         cancelInitialFillerPhrase()
         cancelWaitPhraseTimer()
@@ -1792,7 +2004,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         voiceCues.release()
         releaseWakeLock()
         sendResumeBroadcast()
-        // TTSManager lifecycle is managed by Activity
+        runCatching { ttsManager?.shutdown() }
+        ttsManager = null
+        initializedTtsType = null
     }
 
     private fun sendPauseBroadcast() {
@@ -1871,10 +2085,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sessionId: String,
         text: String,
         agentId: String?,
+        onClientCreated: ((AgentClient) -> Unit)? = null,
     ): String {
         val ctx = getApplication<Application>().applicationContext
         val client = AgentClientFactory.create(target)
         activeClient = client
+        onClientCreated?.invoke(client)
+        // Close the race where onCleared() ran before this client was registered:
+        // stop the server run and abort instead of continuing after clear.
+        if (isCleared || !currentCoroutineContext().isActive) {
+            if (activeClient === client) activeClient = null
+            chatRepository.applicationScope.launch { runCatching { client.stopCurrentRun() } }
+            throw CancellationException("ViewModel cleared")
+        }
         val placeholderId = "stream-" + UUID.randomUUID()
         val collected = StringBuilder()
         val run = AgentDiagnostics.beginMessage(ctx, target, text.length)
@@ -1938,7 +2161,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             run.error(e.message ?: e.javaClass.simpleName)
             throw e
         } finally {
-            activeClient = null
+            if (activeClient === client) activeClient = null
         }
 
         if (speechCoordinator != null) {
