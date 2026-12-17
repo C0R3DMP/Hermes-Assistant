@@ -199,7 +199,8 @@ class HermesApiServerClient(
     }.flowOn(Dispatchers.IO)
 
     override suspend fun stopCurrentRun(): Boolean {
-        val cancelled = currentCall?.also { it.cancel() } != null
+        val call = currentCall
+        val cancelled = call?.also { it.cancel() } != null
         val runId = currentRunId
         if (runId != null) {
             withContext(Dispatchers.IO) {
@@ -213,8 +214,8 @@ class HermesApiServerClient(
                 } catch (_: Exception) { /* best-effort */ }
             }
         }
-        currentCall = null
-        currentRunId = null
+        if (currentCall === call) currentCall = null
+        if (currentRunId == runId) currentRunId = null
         return cancelled
     }
 
@@ -318,7 +319,7 @@ class HermesApiServerClient(
             if (call.isCanceled()) emit(AgentEvent.Error("Cancelled")) else emit(AgentEvent.Error(e.message ?: "I/O error", e))
         } finally {
             cancelOnJob?.dispose()
-            currentCall = null
+            if (currentCall === call) currentCall = null
         }
     }
 
@@ -357,7 +358,7 @@ class HermesApiServerClient(
             }
         } finally {
             createCancelOnJob?.dispose()
-            currentCall = null
+            if (currentCall === createCall) currentCall = null
         }
 
         if (runsUnsupported) {
@@ -405,8 +406,8 @@ class HermesApiServerClient(
             else emit(AgentEvent.Error(e.message ?: "I/O error", e))
         } finally {
             eventsCancelOnJob?.dispose()
-            currentCall = null
-            currentRunId = null
+            if (currentCall === eventsCall) currentCall = null
+            if (currentRunId == runId) currentRunId = null
         }
     }
 

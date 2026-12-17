@@ -498,6 +498,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Initialize TTSManager from Activity
      */
     fun initializeTTS() {
+        if (ttsManager != null) {
+            Log.d(TAG, "initializeTTS skipped: reusing existing TTSManager")
+            return
+        }
         Log.d(TAG, "initializeTTS called (ttsType=${settings.ttsType})")
         try {
             ttsManager = TTSManager(getApplication())
@@ -1990,7 +1994,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         voiceCues.release()
         releaseWakeLock()
         sendResumeBroadcast()
-        // TTSManager lifecycle is managed by Activity
+        runCatching { ttsManager?.shutdown() }
+        ttsManager = null
     }
 
     private fun sendPauseBroadcast() {
