@@ -128,6 +128,20 @@ class HermesApiServerClientTest {
         assertNull(mapped)
     }
 
+    @Test fun `runs body keeps repeated user turn as current input`() {
+        val body = client(useRunsApi = true).buildRunsRequestBody(
+            listOf(
+                AgentMessage.user("same question"),
+                AgentMessage.assistant("previous answer"),
+                AgentMessage.user("same question"),
+            ),
+            sessionId = "session-repeat",
+        )
+        assertTrue(body.contains("\"input\":\"same question\""))
+        assertTrue(body.contains("\"conversation_history\""))
+        assertTrue(body.contains("\"content\":\"previous answer\""))
+    }
+
     @Test fun `runs failed event maps to error`() {
         val mapped = client().mapSseEvent(
             SseEvent(null, """{"event":"run.failed","error":"bad provider"}"""),

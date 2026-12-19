@@ -93,6 +93,15 @@ jobs:
       - name: Run Unit Tests (standard/debug)
         run: ./gradlew clean testStandardDebugUnitTest
 
+      - name: Upload Unit Test Reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/build/test-results/testStandardDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+
   # ── Build APKs ────────────────────────────────────────────────────────────
   # Builds Standard and Full debug APKs. Using --parallel lets Gradle compile
   # the two flavors concurrently within the same job.

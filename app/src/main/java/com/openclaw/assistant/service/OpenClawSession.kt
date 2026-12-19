@@ -263,8 +263,7 @@ class OpenClawSession(
                     },
                     onStopSpeaking = { stopSpeaking() },
                     onClose = {
-                        isUserDismissed = true
-                        finish()
+                        closeFromUser()
                     },
                     onRetry = { startListening() }
                 )
@@ -282,6 +281,7 @@ class OpenClawSession(
             scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         }
         isUserDismissed = false
+        isClosedByUser = false
         isVoiceMicMuted.value = false
         continuousVoiceLoop.value = settings.continuousVoiceLoop
         voiceLanguage.value = settings.speechLanguage
@@ -378,6 +378,27 @@ class OpenClawSession(
         startListening()
     }
     
+    /**
+     * One close path for the X button and the system Back button/gesture.
+     *
+     * The default [VoiceInteractionSession.onBackPressed] calls `hide()`, which
+     * only hides the UI. [onHide] keeps an active voice turn alive for the
+     * screen-off case, so Back would leave the microphone and reply running.
+     * Setting [isUserDismissed] first makes [onHide] run the full cleanup, and
+     * [finish] ends the system session. A repeated request does nothing.
+     */
+    private fun closeFromUser() {
+        if (isClosedByUser) return
+        isClosedByUser = true
+        isUserDismissed = true
+        finish()
+    }
+
+    override fun onBackPressed() {
+        // Do not call super: the platform default calls hide() only.
+        closeFromUser()
+    }
+
     override fun onHide() {
         super.onHide()
 
@@ -511,6 +532,7 @@ class OpenClawSession(
     private var speakingJob: Job? = null
     @Volatile private var activeVoiceToken: VoiceSessionGuard.Token? = null
     private var isUserDismissed = false
+    private var isClosedByUser = false
     private val isVoiceMicMuted = mutableStateOf(false)
     private val continuousVoiceLoop = mutableStateOf(settings.continuousVoiceLoop)
     @Volatile private var detectedInputLanguage: String? = null
@@ -561,7 +583,7 @@ class OpenClawSession(
         }
 
         listeningJob = scope.launch {
-            val startTime = System.currentTimeMillis()
+            val startTime = android.os.SystemClock.elapsedRealtime()
             var hasActuallySpoken = false
             // S6: set when silence arrives while the assistant is busy. The
             // capture ends, the session stays open, and the TTS completion
@@ -571,6 +593,9 @@ class OpenClawSession(
             // older capture carries an older id and changes nothing.
             val turnId = voiceTurnResumeGate.beginTurn()
             activeListeningTurnId = turnId
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "startListening: silenceTimeoutMs=${settings.speechSilenceTimeout} turnId=$turnId")
+            }
             // S7: named, configurable watchdog; 120 s by default.
             val listenWatchdogMs = VoiceListenWatchdog.effective(settings.voiceListenWatchdogMs)
             var effectiveLanguage: String? = settings.speechLanguage.ifEmpty { null }
@@ -599,6 +624,9 @@ class OpenClawSession(
                         if (!voiceSession.isCurrent(sessionToken) || !voiceSession.isOpen) return@collect
                         when (result) {
                             is SpeechResult.Ready -> {
+                                if (BuildConfig.DEBUG) {
+                                    Log.d(TAG, "SpeechResult.Ready (readiness): elapsed=${android.os.SystemClock.elapsedRealtime() - startTime}ms turnId=$turnId")
+                                }
                                 Log.d(TAG, "SpeechResult.Ready received, transitioning to LISTENING")
                                 listeningReadyFallbackJob?.cancel()
                                 listeningReadyFallbackJob = null
@@ -627,13 +655,19 @@ class OpenClawSession(
                             }
                             is SpeechResult.Result -> {
                                 // Never log the spoken text itself.
+                                if (BuildConfig.DEBUG) {
+                                    Log.d(TAG, "SpeechResult.Result (final): elapsed=${android.os.SystemClock.elapsedRealtime() - startTime}ms turnId=$turnId")
+                                }
                                 Log.d(TAG, "SpeechResult.Result received")
                                 hasActuallySpoken = true
                                 userQuery.value = result.text
+                                if (BuildConfig.DEBUG) {
+                                    Log.d(TAG, "sending to OpenClaw (send): turnId=$turnId")
+                                }
                                 sendToOpenClaw(result.text)
                             }
                             is SpeechResult.Error -> {
-                                val elapsed = System.currentTimeMillis() - startTime
+                                val elapsed = android.os.SystemClock.elapsedRealtime() - startTime
                                 val isTimeout = result.code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                                               result.code == SpeechRecognizer.ERROR_NO_MATCH
                                 val isLanguageUnsupported =
@@ -836,9 +870,22 @@ class OpenClawSession(
                 return@run
             }
 
+            // Fix the session id for this actual request instead of reading the
+            // mutable settings value later.
+            val requestSessionId = currentSessionId ?: settings.sessionId
+            // Load prior completed turns for this session before persisting the
+            // current user turn, so the same conversation continues.
+            val historyEntities = if (!openClawTarget && requestSessionId.isNotBlank()) {
+                runCatching { chatRepository.getRecentContextMessages(requestSessionId) }.getOrDefault(emptyList())
+            } else emptyList()
+            val history = historyEntities.map { m ->
+                if (m.isUser) com.openclaw.assistant.backend.AgentMessage.user(m.content)
+                else com.openclaw.assistant.backend.AgentMessage.assistant(m.content)
+            }
+
             // Save user message to local DB for non-Gateway (Hermes / HTTP) mode before network call
             if (!openClawTarget) {
-                currentSessionId?.let { sessionId ->
+                requestSessionId.takeIf { it.isNotBlank() }?.let { sessionId ->
                     chatRepository.addMessage(sessionId, message, isUser = true)
                 }
             }
@@ -849,9 +896,10 @@ class OpenClawSession(
                         context = context,
                         userText = message,
                         backendId = voiceBackendId,
-                        sessionId = settings.sessionId,
+                        sessionId = requestSessionId,
                         agentId = agentId,
                         systemContext = com.openclaw.assistant.bridge.BridgeContextSummary.buildForVoiceSession(context),
+                        history = history,
                     )
                 } else {
                     null
@@ -1071,14 +1119,23 @@ class OpenClawSession(
         // OpenClaw voice target). Falling back to Primary only when no target
         // was resolved. Older installs without migrated backend records fall
         // through to the legacy HTTP path.
+        val requestSessionId = currentSessionId ?: settings.sessionId
+        val historyEntities = if (requestSessionId.isNotBlank()) {
+            runCatching { chatRepository.getRecentContextMessages(requestSessionId) }.getOrDefault(emptyList())
+        } else emptyList()
+        val history = historyEntities.map { m ->
+            if (m.isUser) com.openclaw.assistant.backend.AgentMessage.user(m.content)
+            else com.openclaw.assistant.backend.AgentMessage.assistant(m.content)
+        }
         val primaryReply = try {
             com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
                 context = context,
                 userText = message,
                 backendId = backendId,
-                sessionId = settings.sessionId,
+                sessionId = requestSessionId,
                 agentId = agentId,
                 systemContext = com.openclaw.assistant.bridge.BridgeContextSummary.buildForVoiceSession(context),
+                history = history,
             )
         } catch (e: Throwable) {
             cancelWaitPhraseTimer(); cancelInitialFillerPhrase(); stopThinkingSound()
@@ -1103,7 +1160,7 @@ class OpenClawSession(
         val result = apiClient.sendMessage(
             httpUrl = settings.getChatCompletionsUrl(),
             message = message,
-            sessionId = settings.sessionId,
+            sessionId = requestSessionId,
             authToken = settings.authToken.takeIf { it.isNotBlank() },
             agentId = agentId,
             modelName = resolveLegacyOpenClawModel(),
@@ -1178,7 +1235,7 @@ class OpenClawSession(
             )
         ) {
             stopThinkingSound()
-            delay(ContinuousVoicePolicy.resumeListenDelayMs(com.openclaw.assistant.speech.AudioOutputDetector.isHeadsetConnected(context)))
+            delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
             if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                     continuousVoiceLoop = settings.continuousVoiceLoop,
                     isMuted = isVoiceMicMuted.value,
@@ -1342,11 +1399,8 @@ class OpenClawSession(
                             lastInputWasVoice = true,
                         )
                     ) {
-                        val resumeListenDelayMs = ContinuousVoicePolicy.resumeListenDelayMs(
-                            com.openclaw.assistant.speech.AudioOutputDetector.isHeadsetConnected(context)
-                        )
-                        Log.d(TAG, "TTS complete, continuous loop ON. Starting listening in ${resumeListenDelayMs}ms")
-                        delay(resumeListenDelayMs)
+                        Log.d(TAG, "TTS complete, continuous loop ON. Starting listening in ${ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS}ms")
+                        delay(ContinuousVoicePolicy.TTS_RESUME_LISTEN_DELAY_MS)
                         if (ContinuousVoicePolicy.shouldResumeListeningAfterTts(
                                 continuousVoiceLoop = settings.continuousVoiceLoop,
                                 isMuted = isVoiceMicMuted.value,

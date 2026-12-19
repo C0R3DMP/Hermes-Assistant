@@ -283,7 +283,10 @@ class HermesApiServerClient(
         val body = buildChatRequestBody(messages, stream).toRequestBody(JSON_MEDIA)
         val req = authed(
             Request.Builder().url(HermesUrl.chatCompletionsUrl(selectedBaseUrl)).post(body),
-        ).also { if (stream) it.header("Accept", "text/event-stream") }.build()
+        ).also { builder ->
+            if (stream) builder.header("Accept", "text/event-stream")
+            applySessionHeaders(builder, options)
+        }.build()
 
         val call = httpClient.newCall(req)
         currentCall = call
@@ -343,7 +346,9 @@ class HermesApiServerClient(
         val selectedBaseUrl = resolveBaseUrl()
         val createBody = buildRunsRequestBody(messages, options.sessionId).toRequestBody(JSON_MEDIA)
 
-        val createReq = authed(Request.Builder().url(HermesUrl.runsUrl(selectedBaseUrl)).post(createBody)).build()
+        val createReq = authed(Request.Builder().url(HermesUrl.runsUrl(selectedBaseUrl)).post(createBody)).apply {
+            applySessionHeaders(this, options)
+        }.build()
         val createCall = httpClient.newCall(createReq)
         currentCall = createCall
         val createCancelOnJob = currentCoroutineContext()[Job]?.invokeOnCompletion { createCall.cancel() }
@@ -399,7 +404,9 @@ class HermesApiServerClient(
         emit(AgentEvent.Started(runId))
 
         val eventsReq = authed(Request.Builder().url(HermesUrl.runEventsUrl(selectedBaseUrl, runId)).get())
-            .header("Accept", "text/event-stream").build()
+            .header("Accept", "text/event-stream").apply {
+                applySessionHeaders(this, options)
+            }.build()
         val eventsCall = httpClient.newCall(eventsReq)
         currentCall = eventsCall
         val eventsCancelOnJob = currentCoroutineContext()[Job]?.invokeOnCompletion { eventsCall.cancel() }
@@ -559,6 +566,11 @@ class HermesApiServerClient(
     private fun authed(builder: Request.Builder): Request.Builder {
         token?.let { builder.header("Authorization", "Bearer $it") }
         return builder
+    }
+
+
+    private fun applySessionHeaders(builder: Request.Builder, options: AgentSendOptions) {
+        options.sessionId?.takeIf { it.isNotBlank() }?.let { builder.header("X-Hermes-Session-Id", it) }
     }
 
     companion object {

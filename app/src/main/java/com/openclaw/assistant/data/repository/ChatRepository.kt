@@ -51,6 +51,37 @@ class ChatRepository private constructor(context: Context) {
         return chatDao.getMessagesForSession(sessionId)
     }
 
+    /**
+     * Latest completed messages for one session, ordered oldest->newest, bounded
+     * by a character budget. Used for same-conversation continuity. The current
+     * user turn must be excluded by the caller (load before persisting it).
+     */
+    suspend fun getRecentContextMessages(sessionId: String, maxChars: Int = 12000): List<MessageEntity> {
+        // Snapshot for this session only; never mix sessions.
+        val all = chatDao.getMessagesForSessionSync(sessionId)
+        if (all.isEmpty() || maxChars <= 0) return emptyList()
+        val chosen = mutableListOf<MessageEntity>()
+        var used = 0
+        for (m in all.asReversed()) {
+            // Skip blank/partial messages so they cannot pollute context.
+            if (m.content.isBlank()) continue
+            val remaining = maxChars - used
+            if (remaining <= 0) break
+            if (m.content.length <= remaining) {
+                chosen.add(0, m)
+                used += m.content.length
+            } else if (chosen.isEmpty()) {
+                // The newest message alone exceeds the budget: keep a bounded
+                // in-memory copy without touching the stored record.
+                chosen.add(0, m.copy(content = m.content.take(maxChars)))
+                used = maxChars
+            } else {
+                break
+            }
+        }
+        return chosen
+    }
+
     suspend fun addMessage(sessionId: String, text: String, isUser: Boolean) {
         // Ensure session exists (simple check or upsert could happen here, but we rely on createSession called first usually)
         // If session doesn't exist, FK constraint fails. 

@@ -622,16 +622,16 @@ class HotwordService : Service(), VoskRecognitionListener {
                 }
 
                 if (text.isNotEmpty()) {
-                    debugLog("heard: \"$text\" conf=${"%.2f".format(maxConfidence)}")
+                    debugLog("heard: len=${text.length} conf=${"%.2f".format(maxConfidence)}")
                 }
 
                 detectedTarget?.let { target ->
                     if (BuildConfig.DEBUG) {
-                        Log.d(TAG, "Hotword detected! Text: $text")
+                        Log.d(TAG, "Hotword detected")
                     } else {
                         Log.i(TAG, "Hotword detected")
                     }
-                    debugLog("DETECTED: \"$text\" -> ${target.target} conf=${"%.2f".format(maxConfidence)}")
+                    debugLog("DETECTED: target=${target.target} conf=${"%.2f".format(maxConfidence)}")
                     onHotwordDetected(target)
                 }
             } catch (e: Exception) {
