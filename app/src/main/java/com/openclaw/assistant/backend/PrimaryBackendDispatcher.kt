@@ -31,6 +31,7 @@ object PrimaryBackendDispatcher {
         sessionId: String? = null,
         agentId: String? = null,
         systemContext: String? = null,
+        history: List<AgentMessage> = emptyList(),
     ): Reply? {
         val manager = BackendManager.getInstance(context)
         val backends = manager.backends.first()
@@ -41,7 +42,7 @@ object PrimaryBackendDispatcher {
         } ?: return null
         return when (target.type) {
             BackendType.HERMES_API_SERVER,
-            BackendType.OPENCLAW_HTTP -> sendViaAgentClient(context, target, userText, sessionId, agentId, systemContext)
+            BackendType.OPENCLAW_HTTP -> sendViaAgentClient(context, target, userText, sessionId, agentId, systemContext, history)
             BackendType.OPENCLAW_GATEWAY -> sendViaGateway(context, target, userText)
         }
     }
@@ -52,7 +53,8 @@ object PrimaryBackendDispatcher {
         sessionId: String? = null,
         agentId: String? = null,
         systemContext: String? = null,
-    ): Reply? = send(context, userText, backendId = null, sessionId = sessionId, agentId = agentId, systemContext = systemContext)
+        history: List<AgentMessage> = emptyList(),
+    ): Reply? = send(context, userText, backendId = null, sessionId = sessionId, agentId = agentId, systemContext = systemContext, history = history)
 
     /**
      * Backwards-compatible alias retained for older call sites during the
@@ -70,6 +72,7 @@ object PrimaryBackendDispatcher {
         sessionId: String?,
         agentId: String?,
         systemContext: String? = null,
+        history: List<AgentMessage> = emptyList(),
     ): Reply {
         val client = AgentClientFactory.create(target)
         val collected = StringBuilder()
@@ -78,6 +81,7 @@ object PrimaryBackendDispatcher {
             if (!systemContext.isNullOrBlank() && target.type == BackendType.HERMES_API_SERVER) {
                 add(AgentMessage.system(systemContext))
             }
+            addAll(history)
             add(AgentMessage.user(userText))
         }
         try {
@@ -86,7 +90,9 @@ object PrimaryBackendDispatcher {
                 options = AgentSendOptions(
                     sessionId = sessionId,
                     stream = target.useStreaming,
-                    extra = mapOf("agentId" to agentId.orEmpty()),
+                    extra = mapOf(
+                        "agentId" to agentId.orEmpty(),
+                    ),
                 ),
             ).collect { event ->
                 when (event) {

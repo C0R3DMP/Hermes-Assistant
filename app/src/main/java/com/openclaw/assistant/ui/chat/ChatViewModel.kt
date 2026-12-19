@@ -807,11 +807,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (attachments.isNotEmpty()) {
             throw IllegalStateException("Attachments are only supported with OpenClaw chat in this build.")
         }
+        val history = chatRepository.getRecentContextMessages(sessionId)
         chatRepository.addMessage(sessionId, text, isUser = true)
         val effectiveAgentId = getEffectiveAgentId()
         val target = resolveBackendTarget()
         val backendText = if (target != null && target.type != BackendType.OPENCLAW_GATEWAY) {
-            streamViaAgentClient(target, sessionId, text, effectiveAgentId)
+            streamViaAgentClient(target, sessionId, text, effectiveAgentId, history)
         } else {
             val legacy = trySendViaSelectedBackend(sessionId, text, effectiveAgentId)
                 ?: throw IllegalStateException("No backend selected")
@@ -845,6 +846,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             var invocationClient: AgentClient? = null
             try {
                 if (isCleared) return@launch
+                // Load prior completed turns for this session before persisting
+                // the current user turn, so the same conversation continues.
+                val history = chatRepository.getRecentContextMessages(sessionId)
                 // Persist the user turn before the network call so no backend
                 // path loses conversation history.
                 chatRepository.addMessage(sessionId, text, isUser = true)
@@ -857,7 +861,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     target.type != BackendType.OPENCLAW_GATEWAY &&
                     attachments.isEmpty()
                 ) {
-                    val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId) { client ->
+                    val streamed = streamViaAgentClient(target, sessionId, text, effectiveAgentId, history) { client ->
                         invocationClient = client
                     }
                     if (isCleared) return@launch
@@ -1175,11 +1179,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // pending responses happens before any coroutine is scheduled.
         val turnId = voiceTurnResumeGate.beginTurn()
         activeListeningTurnId = turnId
+        if (com.openclaw.assistant.BuildConfig.DEBUG) {
+            Log.d(TAG, "startListening: silenceTimeoutMs=${settings.speechSilenceTimeout} turnId=$turnId")
+        }
         // Invalidate older pending node-chat voice responses so they cannot
         // trigger TTS or mutate the new turn's state.
         pendingNodeChat = null
         listeningJob = viewModelScope.launch {
-            val startTime = System.currentTimeMillis()
+            val startTime = android.os.SystemClock.elapsedRealtime()
             var hasActuallySpoken = false
             // S6: set when a silence error arrives while the assistant is
             // still busy. The microphone stays closed until the reply finishes.
@@ -1211,6 +1218,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         when (result) {
                             is SpeechResult.Ready -> {
+                                if (com.openclaw.assistant.BuildConfig.DEBUG) {
+                                    Log.d(TAG, "SpeechResult.Ready (readiness): elapsed=${android.os.SystemClock.elapsedRealtime() - startTime}ms turnId=$turnId")
+                                }
                                 if (startedForVoiceSession && voiceSession.isOpen) {
                                     voiceSession.markListening()
                                 }
@@ -1242,6 +1252,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 _uiState.update { it.copy(isListening = true, partialText = result.text) }
                             }
                             is SpeechResult.Result -> {
+                                if (com.openclaw.assistant.BuildConfig.DEBUG) {
+                                    Log.d(TAG, "SpeechResult.Result (final): elapsed=${android.os.SystemClock.elapsedRealtime() - startTime}ms turnId=$turnId")
+                                }
                                 hasActuallySpoken = true
                                 _uiState.update {
                                     it.copy(isListening = false, partialText = "", voiceInputLevel = 0f)
@@ -1249,11 +1262,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 // One spoken turn must not be sent twice when the
                                 // recognizer emits a final result after a retry.
                                 if (!isDuplicateVoiceSubmission(result.text)) {
+                                    if (com.openclaw.assistant.BuildConfig.DEBUG) {
+                                        Log.d(TAG, "sending utterance (send): turnId=$turnId")
+                                    }
                                     sendVoiceUtterance(result.text)
                                 }
                             }
                             is SpeechResult.Error -> {
-                                val elapsed = System.currentTimeMillis() - startTime
+                                val elapsed = android.os.SystemClock.elapsedRealtime() - startTime
                                 val isTimeout = result.code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                                               result.code == SpeechRecognizer.ERROR_NO_MATCH
                                 val isRetryableStartError =
@@ -2049,6 +2065,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             null
         }
+        val historyEntities = chatRepository.getRecentContextMessages(sessionId)
+        val history = historyEntities.map { m ->
+            if (m.isUser) com.openclaw.assistant.backend.AgentMessage.user(m.content)
+            else com.openclaw.assistant.backend.AgentMessage.assistant(m.content)
+        }
         return com.openclaw.assistant.backend.PrimaryBackendDispatcher.send(
             context = ctx,
             userText = text,
@@ -2056,6 +2077,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             sessionId = sessionId,
             agentId = agentId,
             systemContext = voiceBridgeContext,
+            history = history,
         )?.text
     }
 
@@ -2085,6 +2107,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sessionId: String,
         text: String,
         agentId: String?,
+        historyMessages: List<com.openclaw.assistant.data.local.entity.MessageEntity> = emptyList(),
         onClientCreated: ((AgentClient) -> Unit)? = null,
     ): String {
         val ctx = getApplication<Application>().applicationContext
@@ -2113,6 +2136,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     add(AgentMessage.system(it))
                 }
             }
+            historyMessages.forEach { m ->
+                if (m.isUser) add(AgentMessage.user(m.content)) else add(AgentMessage.assistant(m.content))
+            }
+            // The caller loads history before persisting the current user turn,
+            // so always append the current user turn exactly once.
             add(AgentMessage.user(text))
         }
         try {
@@ -2121,7 +2149,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 options = AgentSendOptions(
                     sessionId = sessionId,
                     stream = target.useStreaming,
-                    extra = mapOf("agentId" to agentId.orEmpty()),
+                    extra = mapOf(
+                        "agentId" to agentId.orEmpty(),
+                    ),
                 ),
             ).collect { event ->
                 when (event) {
@@ -2150,9 +2180,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ttsManager?.stop()
             withContext(NonCancellable) {
                 removeStreamingPlaceholder(placeholderId)
-                if (collected.isNotBlank()) {
-                    chatRepository.addMessage(sessionId, collected.toString(), isUser = false)
-                }
+                // Do not persist a partial assistant reply: it would pollute
+                // same-conversation context on the next turn.
                 run.error("Cancelled")
             }
             throw e

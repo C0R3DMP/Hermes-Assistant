@@ -8,7 +8,11 @@ package com.openclaw.assistant.ui.voice
  */
 object ContinuousVoicePolicy {
 
-    /** Short delay after TTS finishes before reopening the microphone to avoid echo. */
+    /**
+     * Fixed delay after TTS finishes before reopening the microphone.
+     * This reduces the chance of speaker-to-mic echo pickup. It does not
+     * guarantee that echo is prevented.
+     */
     const val TTS_RESUME_LISTEN_DELAY_MS = 350L
 
     /** Mirrors [android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT]. */

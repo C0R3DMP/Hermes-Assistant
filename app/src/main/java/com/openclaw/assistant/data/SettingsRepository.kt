@@ -51,6 +51,17 @@ class SettingsRepository(context: Context) {
         }
         set(value) = prefs.edit().putString(KEY_SESSION_ID, value).apply()
 
+    // Cross-conversation memory key for Hermes (opt-in, disabled by default).
+    var hermesMemoryEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HERMES_MEMORY_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_HERMES_MEMORY_ENABLED, value).apply()
+
+    var hermesMemoryKey: String
+        get() {
+            val existing = prefs.getString(KEY_HERMES_MEMORY_KEY, null)
+            return existing ?: java.util.UUID.randomUUID().toString().also { hermesMemoryKey = it }
+        }
+        set(value) = prefs.edit().putString(KEY_HERMES_MEMORY_KEY, value).apply()
 
 
     // Hotword enabled
@@ -429,6 +440,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_HTTP_URL = "webhook_url"
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_SESSION_ID = "session_id"
+        private const val KEY_HERMES_MEMORY_ENABLED = "hermes_memory_enabled"
+        private const val KEY_HERMES_MEMORY_KEY = "hermes_memory_key"
         private const val KEY_HOTWORD_ENABLED = "hotword_enabled"
         private const val KEY_WAKE_WORD_PRESET = "wake_word_preset"
         private const val KEY_CUSTOM_WAKE_WORD = "custom_wake_word"

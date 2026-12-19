@@ -2,6 +2,7 @@ package com.openclaw.assistant.speech
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -14,6 +15,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
+import com.openclaw.assistant.BuildConfig
 import java.lang.ref.WeakReference
 import java.util.Locale
 
@@ -122,6 +124,8 @@ class SpeechRecognizerManager(
     @Volatile
     private var ownedCapture: SpeechCaptureLifecycle.Capture? = null
 
+    @Volatile private var captureStartElapsedMs: Long = 0L
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var foregroundContextRef: WeakReference<Context>? = null
@@ -161,6 +165,10 @@ class SpeechRecognizerManager(
      * written with Arabic letters. Older devices keep the system default.
      */
     fun startListening(language: String? = null, silenceTimeoutMs: Long = 2500L): Flow<SpeechResult> = callbackFlow {
+        captureStartElapsedMs = SystemClock.elapsedRealtime()
+        if (BuildConfig.DEBUG) {
+            android.util.Log.d("SpeechRecognizerManager", "startListening: silenceTimeoutMs=$silenceTimeoutMs")
+        }
         val langConfig = resolveRecognitionConfig(language, Build.VERSION.SDK_INT)
 
         // One explicit start replaces any capture that is still open, so two
@@ -227,11 +235,22 @@ class SpeechRecognizerManager(
 
         val events = object : RecognitionEvents {
             override fun onReadyForSpeech(params: Bundle?) {
-                android.util.Log.d("SpeechRecognizerManager", "onReadyForSpeech: recognizer is ready for input")
+                if (BuildConfig.DEBUG) {
+                    android.util.Log.d(
+                        "SpeechRecognizerManager",
+                        "onReadyForSpeech: elapsed=${SystemClock.elapsedRealtime() - captureStartElapsedMs}ms",
+                    )
+                }
                 emit(SpeechResult.Ready)
             }
 
             override fun onBeginningOfSpeech() {
+                if (BuildConfig.DEBUG) {
+                    android.util.Log.d(
+                        "SpeechRecognizerManager",
+                        "onBeginningOfSpeech: elapsed=${SystemClock.elapsedRealtime() - captureStartElapsedMs}ms",
+                    )
+                }
                 captureGuard.markListening(handle)
                 emit(SpeechResult.Listening)
             }
@@ -243,13 +262,24 @@ class SpeechRecognizerManager(
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
-                android.util.Log.d("SpeechRecognizerManager", "onEndOfSpeech")
+                if (BuildConfig.DEBUG) {
+                    android.util.Log.d(
+                        "SpeechRecognizerManager",
+                        "onEndOfSpeech: elapsed=${SystemClock.elapsedRealtime() - captureStartElapsedMs}ms",
+                    )
+                }
                 captureGuard.markProcessing(handle)
                 emit(SpeechResult.Processing)
             }
 
             override fun onError(error: Int) {
                 android.util.Log.e("SpeechRecognizerManager", "onError: code=$error")
+                if (BuildConfig.DEBUG) {
+                    android.util.Log.d(
+                        "SpeechRecognizerManager",
+                        "onError: elapsed=${SystemClock.elapsedRealtime() - captureStartElapsedMs}ms",
+                    )
+                }
                 val errorMessage = when (error) {
                     SpeechRecognizer.ERROR_AUDIO -> context.getString(com.openclaw.assistant.R.string.error_speech_audio)
                     SpeechRecognizer.ERROR_CLIENT -> context.getString(com.openclaw.assistant.R.string.error_speech_client)
@@ -274,7 +304,12 @@ class SpeechRecognizerManager(
             }
 
             override fun onResults(results: Bundle?) {
-                android.util.Log.d("SpeechRecognizerManager", "onResults received")
+                if (BuildConfig.DEBUG) {
+                    android.util.Log.d(
+                        "SpeechRecognizerManager",
+                        "onResults: elapsed=${SystemClock.elapsedRealtime() - captureStartElapsedMs}ms (final)",
+                    )
+                }
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val confidence = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
 
